@@ -1,16 +1,26 @@
 """AllStar Link stats cache.
 
 AllScan colors a favorites list from stats.allstarlink.org, but each browser
-polls on its own and the API allows about 30 requests a minute per address.
-This cache does the scan once, paces requests, and keeps a short transmit
-average so the page can paint activity without connecting to those nodes.
+polls on its own. ASL allows 30 per-node stats requests a minute per IP
+(https://allstarlink.github.io/developers/api/#stats-api). This cache does the
+scan once for the site, spaces starts at that budget, and keeps a short
+transmit average so the page can paint activity without connecting to those
+nodes.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
+
+# Per-node endpoint: 30 requests / minute / IP. Space starts, not completions,
+# so request latency does not waste budget.
+STATS_PER_MINUTE = 30
+STATS_MIN_GAP = 60.0 / STATS_PER_MINUTE
+STATS_NODE_URL = "https://stats.allstarlink.org/api/stats/{node}"
 
 
 @dataclass
@@ -145,3 +155,42 @@ class StatsCache:
 
     def get(self, node: str) -> Activity | None:
         return self.latest.get(node)
+
+    def stale_first(self, nodes: list[str]) -> list[str]:
+        """Oldest successful/failed sample first so a long list still rotates."""
+        return sorted(nodes, key=lambda node: self.latest[node].updated if node in self.latest else 0.0)
+
+
+class StatsLimiter:
+    """Space per-node stats request starts within ASL's 30/minute budget."""
+
+    def __init__(self, gap: float = STATS_MIN_GAP, per_minute: int = STATS_PER_MINUTE):
+        self.gap = max(float(gap), STATS_MIN_GAP)
+        self.per_minute = max(1, int(per_minute))
+        self._times: deque[float] = deque()
+        self._next = 0.0
+        self._lock = asyncio.Lock()
+
+    async def wait(self) -> None:
+        async with self._lock:
+            while True:
+                now = time.monotonic()
+                while self._times and now - self._times[0] >= 60.0:
+                    self._times.popleft()
+                ready = max(self._next, now)
+                if len(self._times) >= self.per_minute:
+                    ready = max(ready, self._times[0] + 60.0)
+                delay = ready - now
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                    continue
+                stamp = time.monotonic()
+                self._times.append(stamp)
+                self._next = stamp + self.gap
+                return
+
+    async def backoff(self, seconds: float) -> None:
+        """Pause after a 429 so the next wait() does not immediately retry."""
+        delay = max(float(seconds), self.gap)
+        async with self._lock:
+            self._next = max(self._next, time.monotonic() + delay)

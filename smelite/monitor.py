@@ -2,7 +2,8 @@
 
 Configured nodes are polled continuously while the last-heard log is on, so
 key-ups are recorded with no browser open. With the log off, AMI is only
-polled while someone is watching.
+polled while someone is watching. Favorites activity comes from the public
+AllStar stats API at up to 30 per-node requests per minute.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
-from .stats import Sample, StatsCache, parse_stats_payload
+from .stats import STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
 
 log = logging.getLogger("smelite")
 
@@ -175,6 +176,7 @@ class Engine:
         self.hub = Hub()
         self.pool = AmiPool()
         self.stats = StatsCache()
+        self.stats_limit = StatsLimiter(gap=settings.stats_gap)
         self.http: aiohttp.ClientSession | None = None
         self.favorite_file = "favorites.ini"
         self.stop = asyncio.Event()
@@ -402,20 +404,19 @@ class Engine:
         return payload
 
     async def _stats_loop(self) -> None:
-        index = 0
         while not self.stop.is_set():
             if not self.settings.stats_enabled:
                 await asyncio.sleep(2)
                 continue
-            nodes = self._favorite_nodes()
+            nodes = self.stats.stale_first(self._favorite_nodes())
             if not nodes:
                 await asyncio.sleep(2)
                 continue
-            node = nodes[index % len(nodes)]
-            index += 1
+            node = nodes[0]
+            if not self.settings.demo:
+                await self.stats_limit.wait()
             activity = await self._fetch_stats(node)
             await self.hub.publish_stats(activity.as_dict())
-            await asyncio.sleep(max(1.0, self.settings.stats_gap))
 
     def _favorite_nodes(self) -> list[str]:
         try:
@@ -431,17 +432,23 @@ class Engine:
                 found.append(item.node)
         return found
 
+    def _retry_after(self, response: aiohttp.ClientResponse) -> float:
+        raw = (response.headers.get("Retry-After") or "").strip()
+        if raw.isdigit():
+            return float(raw)
+        return 15.0
+
     async def _fetch_stats(self, node: str):
         now = time.time()
         if self.settings.demo:
             return demo.stats_for(node, now)
         if self.http is None:
             return self.stats.observe(Sample(node=node, error="stats client is not ready", at=now), now)
-        url = f"http://stats.allstarlink.org/api/stats/{node}"
+        url = STATS_NODE_URL.format(node=node)
         try:
             async with self.http.get(url) as response:
                 if response.status == 429:
-                    await asyncio.sleep(15)
+                    await self.stats_limit.backoff(self._retry_after(response))
                     return self.stats.observe(Sample(node=node, error="stats rate limit", at=now), now)
                 if response.status != 200:
                     return self.stats.observe(Sample(node=node, error=f"stats HTTP {response.status}", at=now), now)

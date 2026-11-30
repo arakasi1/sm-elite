@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .stats import STATS_MIN_GAP
+
 
 @dataclass
 class NodeConfig:
@@ -71,7 +73,7 @@ class Settings:
     overrides: dict[str, str] = field(default_factory=dict)
     db_refresh_minutes: int = 15
     stats_enabled: bool = True
-    stats_gap: float = 2.2
+    stats_gap: float = 2.0
     history_enabled: bool = True
     history_days: int = 30
     action_days: int = 90
@@ -230,7 +232,8 @@ def load_settings(path: Path) -> Settings:
 
     stats = parser["stats"] if parser.has_section("stats") else {}
     settings.stats_enabled = stats.get("enabled", "yes").strip().lower() not in {"no", "false", "0"}
-    settings.stats_gap = float(stats.get("min_gap_seconds", settings.stats_gap))
+    # ASL allows 30 per-node stats requests per minute per IP; never go faster.
+    settings.stats_gap = max(STATS_MIN_GAP, float(stats.get("min_gap_seconds", settings.stats_gap)))
 
     history = parser["history"] if parser.has_section("history") else {}
     settings.history_enabled = history.get("enabled", "yes").strip().lower() not in {"no", "false", "0"}

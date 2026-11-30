@@ -1,10 +1,11 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from smelite.commands import CommandError, action_command, check_command
 from smelite.favorites import add_favorite, parse_favorites, remove_favorite, render_favorites, save_file, load_file
-from smelite.stats import Sample, StatsCache, fold_activity, _Memory
+from smelite.stats import STATS_MIN_GAP, Sample, StatsCache, StatsLimiter, fold_activity, _Memory
 
 
 class CommandTests(unittest.TestCase):
@@ -156,6 +157,27 @@ class ActivityTests(unittest.TestCase):
         seen = cache.observe(Sample(node="9", txtime=110, keyups=5, uptime=1010, keyed=False, links=3, busy_pct=11, active=True, web=True, at=60), 60)
         self.assertGreater(seen.tx_pct, 0)
         self.assertTrue(seen.web)
+        cache.observe(Sample(node="1", error="gone", at=70), 70)
+        # 2 never sampled, 9 at 60, 1 at 70.
+        self.assertEqual(cache.stale_first(["9", "1", "2"]), ["2", "9", "1"])
+
+
+class StatsLimiterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_spaces_starts_and_floors_gap(self):
+        limiter = StatsLimiter(gap=0.5)
+        self.assertEqual(limiter.gap, STATS_MIN_GAP)
+        tight = StatsLimiter(gap=0.01, per_minute=1000)
+        tight.gap = 0.01
+        started = []
+        for _ in range(3):
+            await tight.wait()
+            started.append(time.monotonic())
+        self.assertGreaterEqual(started[1] - started[0], 0.008)
+        self.assertGreaterEqual(started[2] - started[1], 0.008)
+        await tight.backoff(0.05)
+        before = time.monotonic()
+        await tight.wait()
+        self.assertGreaterEqual(time.monotonic() - before, 0.04)
 
 
 if __name__ == "__main__":
