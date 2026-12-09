@@ -247,29 +247,76 @@ def skywarn_get(base_urls, headers, suffix, timeout=5):
         raise last_error
     raise requests.exceptions.ConnectionError("no Skywarn API addresses to try")
 
+_CPU_HWMON_NAMES = frozenset({
+    "coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal", "cpu-thermal", "scpi_sensors",
+})
+# Skip these entirely: wrong sensor, and reading them can wake spindown drives.
+_SKIP_HWMON_NAMES = frozenset({
+    "amdgpu", "nouveau", "nvidia", "radeon", "i915",
+    "drivetemp", "nvme",
+})
+_CPU_LABEL_HINTS = ("cpu", "core", "package", "tctl", "tdie", "soc", "pck")
+
+
+def _parse_millidegree(raw):
+    text = str(raw or "").strip()
+    if not text.lstrip("-").isdigit():
+        return None
+    celsius = int(text) / 1000
+    return celsius if celsius > 0 else None
+
+
 def _read_cpu_temp_celsius():
-    """Read CPU/SoC temperature in Celsius from hwmon or thermal zone."""
+    """Read CPU/SoC temperature in Celsius from hwmon or thermal zones.
+
+    Same preference order as ``smelite.sysinfo.cpu_temp_c``: labeled CPU/package
+    sensors first (return immediately), then unlabeled temp1 on non-skipped
+    devices, then any readable thermal_zone. Skips GPU/drive hwmon so drive
+    standby is not reset by a health poll.
+    """
     import glob
 
-    for path in sorted(glob.glob("/sys/class/hwmon/hwmon*/temp1_input")):
+    unlabeled = []
+    for device in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
         try:
-            with open(path, encoding="utf-8") as f:
-                temp_raw = f.read().strip()
-            if temp_raw.isdigit():
-                return int(temp_raw) / 1000
+            with open(os.path.join(device, "name"), encoding="utf-8") as handle:
+                name = handle.read().strip().lower()
+        except OSError:
+            name = ""
+        if name in _SKIP_HWMON_NAMES:
+            continue
+        for path in sorted(glob.glob(os.path.join(device, "temp*_input"))):
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    value = _parse_millidegree(handle.read())
+            except OSError:
+                continue
+            if value is None:
+                continue
+            label = ""
+            label_path = path.replace("_input", "_label")
+            try:
+                with open(label_path, encoding="utf-8") as handle:
+                    label = handle.read().strip().lower()
+            except OSError:
+                pass
+            base = os.path.basename(path)
+            if label and any(hint in label for hint in _CPU_LABEL_HINTS):
+                return value
+            if name in _CPU_HWMON_NAMES and base == "temp1_input":
+                return value
+            if not label and base == "temp1_input":
+                unlabeled.append(value)
+    if unlabeled:
+        return unlabeled[0]
+    for path in sorted(glob.glob("/sys/class/thermal/thermal_zone*/temp")):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                value = _parse_millidegree(handle.read())
         except OSError:
             continue
-
-    thermal_path = "/sys/class/thermal/thermal_zone0/temp"
-    if os.path.exists(thermal_path) and os.access(thermal_path, os.R_OK):
-        try:
-            with open(thermal_path, encoding="utf-8") as f:
-                temp_raw = f.read().strip()
-            if temp_raw.isdigit():
-                return int(temp_raw) / 1000
-        except OSError:
-            pass
-
+        if value is not None:
+            return value
     return None
 
 
