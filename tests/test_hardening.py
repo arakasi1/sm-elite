@@ -670,42 +670,141 @@ class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(verify.await_count, FAILURE_LIMIT)
 
 
-class PollGroupCancelTests(unittest.IsolatedAsyncioTestCase):
-    async def test_failing_host_cancels_the_others_and_polling_goes_on(self):
-        from smelite import monitor
+class SnapshotSocket:
+    def __init__(self):
+        self.sent = []
+        self.published = asyncio.Event()
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+        if payload["type"] == "snapshot":
+            self.published.set()
+
+    def nodes(self):
+        return [item["data"]["node"] for item in self.sent if item["type"] == "snapshot"]
+
+
+class PollGroupIsolationTests(unittest.IsolatedAsyncioTestCase):
+    def engine(self):
+        from smelite.config import NodeConfig, Settings
         from smelite.monitor import Engine
 
-        cancelled = asyncio.Event()
-        calls = {"1": 0, "2": 0}
+        nodes = [
+            NodeConfig(node=node, host="demo", port=0, user="demo", password="", poll_interval=0.4)
+            for node in ("1998", "1999")
+        ]
+        engine = Engine(Settings(demo=True, nodes=nodes), auth=None, directory=None)
+        socket = SnapshotSocket()
+        engine.hub.add(socket)
+        engine.hub.subscribe(socket, {"1998", "1999"})
+        return engine, socket
 
-        async def poll_group(group, watched):
-            calls[group[0]] += 1
-            if calls[group[0]] > 1:
-                engine.stop.set()
-                return
-            if group == ["1"]:
-                await asyncio.sleep(0.01)
+    async def test_other_host_finishes_and_publishes_when_one_fails(self):
+        from smelite import demo
+
+        engine, socket = self.engine()
+
+        async def poll_node(node_id):
+            if node_id == "1998":
+                await asyncio.sleep(0)
                 raise RuntimeError("history store failed")
+            # Still mid-request when the other host fails.
+            await asyncio.sleep(0.05)
+            return demo.snapshot(node_id)
+
+        engine._poll_node = poll_node
+        task = asyncio.create_task(engine._poll_loop())
+        try:
+            with self.assertLogs("smelite", "ERROR") as logged:
+                await asyncio.wait_for(socket.published.wait(), 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(socket.nodes(), ["1999"])
+        self.assertIn("1998", logged.output[0])
+
+    async def test_failing_host_is_held_off_while_the_others_keep_their_pace(self):
+        from smelite import demo
+
+        engine, socket = self.engine()
+        polls = {"1998": 0, "1999": 0}
+
+        async def poll_node(node_id):
+            polls[node_id] += 1
+            if node_id == "1998":
+                raise RuntimeError("history store failed")
+            return demo.snapshot(node_id)
+
+        engine._poll_node = poll_node
+        task = asyncio.create_task(engine._poll_loop())
+        try:
+            with self.assertLogs("smelite", "ERROR") as logged:
+                await asyncio.sleep(1.0)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertGreaterEqual(polls["1999"], 2)
+        self.assertEqual(polls["1998"], 1)
+        self.assertEqual(len(logged.records), 1)
+
+    async def test_close_cancels_a_host_parked_mid_request(self):
+        engine, _socket = self.engine()
+        engine.directory = SimpleNamespace(rows={})
+        parked, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def poll_node(node_id):
+            parked.set()
             try:
-                await asyncio.sleep(10)
+                await asyncio.sleep(60)
             except asyncio.CancelledError:
                 cancelled.set()
                 raise
 
-        engine = SimpleNamespace(
-            stop=asyncio.Event(),
-            hub=SimpleNamespace(wanted=lambda: {"1", "2"}),
-            _recording=lambda: False,
-            settings=SimpleNamespace(node_by_id=lambda node: None),
-            _host_groups=lambda nodes: [["1"], ["2"]],
-            _poll_group=poll_group,
-            _prune=lambda: None,
-        )
-        with mock.patch.object(monitor, "LOOP_RETRY", 0), self.assertLogs("smelite", "ERROR") as logged:
-            await asyncio.wait_for(Engine._poll_loop(engine), 3)
+        engine._poll_node = poll_node
+        await engine.start()
+        await asyncio.wait_for(parked.wait(), 2)
+        with self.assertNoLogs("smelite", "ERROR"):
+            await asyncio.wait_for(engine.close(), 1)
         self.assertTrue(cancelled.is_set())
-        self.assertEqual(calls, {"1": 2, "2": 2})
-        self.assertIn("poll: cycle failed", logged.output[0])
+        self.assertTrue(all(task.cancelled() for task in engine._tasks))
+
+
+class ScheduleLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_pass_is_logged_and_the_next_pass_runs(self):
+        from datetime import datetime
+
+        from smelite import monitor
+        from smelite.config import Settings
+        from smelite.monitor import Engine
+
+        schedule = mock.Mock()
+        engine = Engine(Settings(demo=True), auth=None, directory=None, schedule=schedule)
+
+        def jobs():
+            if schedule.jobs.call_count == 1:
+                raise RuntimeError("schedule store failed")
+            engine.stop.set()
+            return []
+
+        windows = []
+
+        def due(last, now):
+            windows.append((last, now))
+            return [datetime(2026, 1, 1, 12, 0)]
+
+        schedule.jobs.side_effect = jobs
+        real_sleep = asyncio.sleep
+        with (
+            mock.patch.object(monitor.asyncio, "sleep", lambda _seconds: real_sleep(0)),
+            mock.patch.object(monitor, "due_minutes", due),
+            self.assertLogs("smelite", "ERROR") as logged,
+        ):
+            await asyncio.wait_for(engine._schedule_loop(), 2)
+        self.assertEqual(schedule.jobs.call_count, 2)
+        # The failed window is not offered again.
+        self.assertGreaterEqual(windows[1][0], windows[0][1])
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("schedule", logged.output[0])
 
 
 if __name__ == "__main__":
