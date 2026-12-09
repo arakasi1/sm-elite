@@ -131,10 +131,30 @@ class StatsGapConfigTests(unittest.TestCase):
         self.assertEqual(self.load("5"), 5.0)
         self.assertEqual(self.load("100000"), STATS_MAX_GAP)
 
-    def test_non_finite_gap_is_refused(self):
-        for value in ("inf", "-inf", "nan"):
-            with self.assertRaises(ValueError):
-                self.load(value)
+    def test_gap_ceiling_and_in_range(self):
+        self.assertEqual(self.load("1e12"), STATS_MAX_GAP)
+        self.assertEqual(self.load("1.0"), STATS_MIN_GAP)
+        self.assertEqual(self.load("7.5"), 7.5)
+
+    def test_non_finite_gap_falls_back_to_default(self):
+        for value in ("inf", "Infinity", "-inf", "nan"):
+            with self.assertLogs("smelite", level="WARNING"):
+                self.assertEqual(self.load(value), Settings().stats_gap, value)
+
+    def test_non_numeric_gap_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.load("abc")
+
+
+class StatsLimiterGapTests(unittest.TestCase):
+    def test_non_finite_gap_becomes_the_floor(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            self.assertEqual(StatsLimiter(gap=bad).gap, STATS_MIN_GAP, bad)
+
+    def test_gap_is_clamped(self):
+        self.assertEqual(StatsLimiter(gap=0.1).gap, STATS_MIN_GAP)
+        self.assertEqual(StatsLimiter(gap=1e12).gap, STATS_MAX_GAP)
+        self.assertEqual(StatsLimiter(gap=5.0).gap, 5.0)
 
 
 if __name__ == "__main__":
