@@ -3021,7 +3021,8 @@ async function boot() {
   wireSystem();
   wireAlerts();
   if (state.boot.needs_setup) $("setup-dialog").showModal();
-  connectSocket();
+  // A logged-out page on a login-only site would only be refused; login reloads the page.
+  if (state.boot.public !== "none" || state.boot.user) connectSocket();
   if (state.favFile) await loadFavorites(state.favFile);
   await loadHeard();
   refreshHealth();
