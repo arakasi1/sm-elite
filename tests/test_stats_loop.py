@@ -1,6 +1,7 @@
 """Demo stats scan pacing and rotation, Retry-After bounds, and the stats gap setting."""
 
 import asyncio
+import math
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -9,8 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from smelite.config import STATS_MAX_GAP, Settings, load_settings
+from unittest import mock
+
 from smelite.monitor import RETRY_AFTER_MAX, Engine
-from smelite.stats import STATS_MIN_GAP, Sample, StatsCache
+from smelite.stats import STATS_MIN_GAP, Sample, StatsCache, StatsLimiter
 
 FAVORITES = "".join(
     f'label[] = "Hub {node}"\ncmd[] = "rpt cmd %node% ilink 3 {node}"\n' for node in ("27339", "28404", "512511")
@@ -78,6 +81,37 @@ class RetryAfterTests(unittest.TestCase):
     def test_missing_or_garbage_uses_the_default(self):
         self.assertEqual(self.retry(None), 15)
         self.assertEqual(self.retry("soon"), 15)
+
+    def test_unicode_digits_use_the_default(self):
+        self.assertEqual(self.retry("\u00b2"), 15)
+
+    def test_warning_names_a_clamped_or_unparseable_header(self):
+        for raw in ("999999999", "soon", "\u00b2"):
+            response = SimpleNamespace(headers={"Retry-After": raw})
+            with self.assertLogs("smelite", "WARNING") as logs:
+                Engine._retry_after(None, response)
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn(raw, logs.output[0])
+
+
+class BackoffBoundTests(unittest.IsolatedAsyncioTestCase):
+    async def test_non_finite_backoff_stays_within_the_cap(self):
+        for bad in (float("inf"), float("nan"), 1e12):
+            clock = [1000.0]
+            slept = []
+
+            async def sleep(delay):
+                slept.append(delay)
+                clock[0] += delay
+
+            limiter = StatsLimiter()
+            with mock.patch("smelite.stats.time.monotonic", lambda: clock[0]), mock.patch(
+                "smelite.stats.asyncio.sleep", sleep
+            ):
+                await limiter.backoff(bad)
+                await limiter.wait()
+            self.assertTrue(math.isfinite(sum(slept)), bad)
+            self.assertLessEqual(sum(slept), RETRY_AFTER_MAX, bad)
 
 
 class StatsGapConfigTests(unittest.TestCase):
