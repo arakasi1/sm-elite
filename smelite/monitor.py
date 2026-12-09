@@ -33,14 +33,13 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
-from .stats import STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
+from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
 
 log = logging.getLogger("smelite")
 
 _UPTIME_RE = re.compile(r"(\d+)")
 POLITE_POLL = 0.5
 POLITE_CLEAR = 1.5
-RETRY_AFTER_MAX = 300.0
 SEND_TIMEOUT = 2.0
 LOOP_RETRY = 5.0
 
@@ -507,18 +506,22 @@ class Engine:
     def _retry_after(self, response: aiohttp.ClientResponse) -> float:
         raw = (response.headers.get("Retry-After") or "").strip()
         seconds = 15.0
-        if raw.isdigit():
-            seconds = float(raw)
+        parsed = not raw  # a missing header is the normal default, not worth echoing
+        if raw.isascii() and raw.isdigit():
+            seconds, parsed = float(raw), True
         elif raw:
             try:
                 when = parsedate_to_datetime(raw)
             except (TypeError, ValueError):
                 when = None
             if when is not None and when.tzinfo is not None:
-                seconds = (when - datetime.now(timezone.utc)).total_seconds()
-        seconds = min(max(seconds, 0.0), RETRY_AFTER_MAX)
-        log.warning("stats: rate limited, backing off %.0f seconds", seconds)
-        return seconds
+                seconds, parsed = (when - datetime.now(timezone.utc)).total_seconds(), True
+        clamped = min(max(seconds, 0.0), RETRY_AFTER_MAX)
+        if parsed and clamped == seconds:
+            log.warning("stats: rate limited, backing off %.0f seconds", clamped)
+        else:
+            log.warning("stats: rate limited, backing off %.0f seconds (Retry-After %.80r)", clamped, raw)
+        return clamped
 
     async def _fetch_stats(self, node: str):
         now = time.time()

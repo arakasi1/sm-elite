@@ -11,6 +11,7 @@ nodes.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from typing import Any
 # so request latency does not waste budget.
 STATS_PER_MINUTE = 30
 STATS_MIN_GAP = 60.0 / STATS_PER_MINUTE
+RETRY_AFTER_MAX = 300.0
 STATS_NODE_URL = "https://stats.allstarlink.org/api/stats/{node}"
 
 
@@ -199,6 +201,10 @@ class StatsLimiter:
 
     async def backoff(self, seconds: float) -> None:
         """Pause after a 429 so the next wait() does not immediately retry."""
-        delay = max(float(seconds), self.gap)
+        seconds = float(seconds)
+        # nan/inf would park _next forever; treat them like any oversized value.
+        if not math.isfinite(seconds):
+            seconds = RETRY_AFTER_MAX
+        delay = max(min(seconds, RETRY_AFTER_MAX), self.gap)
         async with self._lock:
             self._next = max(self._next, time.monotonic() + delay)
