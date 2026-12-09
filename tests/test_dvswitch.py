@@ -56,6 +56,12 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(row.secret)
         self.assertEqual(row.public, "31665")
 
+    def test_direct_hotspot_targets_stay_masked(self):
+        layout = parse_layout("[mode DMR]\nDirect = secretpass@radio.example:62031!91\n")
+        (row,) = layout.talkgroups["DMR"]
+        self.assertTrue(row.secret)
+        self.assertEqual(row.public, "91")
+
     def test_quoted_targets_keep_spaces(self):
         layout = parse_layout('[mode DSTAR]\nUnlink = "       U"\n')
         self.assertEqual(layout.talkgroups["DSTAR"][0].target, "       U")

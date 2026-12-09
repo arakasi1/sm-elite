@@ -274,19 +274,27 @@ class AdminTools:
             return
         if self.helper_paths is None:
             await self.check()
-        fixed = (self.helper_paths or {}).get(key)
-        if fixed is not None and Path(folder).resolve() != fixed.resolve():
+        if not self.helper_paths:
+            raise AdminError("the root helper did not report its folders; upgrade sm-elite or reinstall the helper")
+        fixed = self.helper_paths.get(key)
+        if fixed is None:
+            raise AdminError(f"the root helper did not report its {key} folder")
+        if Path(folder).resolve() != fixed.resolve():
             raise AdminError(f"the root helper only writes {fixed}, but {setting} is {folder}; change it back to save here")
 
     def path_problems(self, sounds_dir: Path | None = None) -> list[str]:
         """Settings that point somewhere the helper doesn't write, after check()."""
+        if self.helper_paths is not None and not self.helper_paths:
+            return ["the root helper did not report its folders; upgrade sm-elite or reinstall the helper"]
         wanted = [("asterisk", self.config_dir, "[admin] config_dir"), ("smelite", self.smelite_dir, "the SM-Elite config folder")]
         if sounds_dir is not None:
             wanted.append(("sounds", sounds_dir, "[sounds] directory"))
         problems = []
         for key, folder, setting in wanted:
             fixed = (self.helper_paths or {}).get(key)
-            if folder is not None and fixed is not None and Path(folder).resolve() != fixed.resolve():
+            if folder is not None and fixed is None and self.helper_paths is not None:
+                problems.append(f"the root helper did not report its {key} folder")
+            elif folder is not None and fixed is not None and Path(folder).resolve() != fixed.resolve():
                 problems.append(f"{setting} is {folder}, but the root helper only writes {fixed}")
         return problems
 

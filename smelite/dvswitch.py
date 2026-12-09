@@ -119,7 +119,10 @@ def _talkgroup(alias: str, value: str, networks: dict[str, dict[str, str]], sect
     if not value.startswith("@"):
         if not value:
             raise DVSwitchError(f"[{section}] {alias}: no talkgroup given")
-        return Talkgroup(alias, value)
+        # Direct targets may embed credentials before '@' (hotspot form).
+        secret = "@" in value
+        tg = value.rsplit("!", 1)[-1] if secret and "!" in value else ""
+        return Talkgroup(alias, value, tg=tg, secret=secret)
     ref, _, tg = value[1:].partition(" ")
     net = networks.get(ref.lower())
     if net is None:

@@ -19,6 +19,7 @@ const state = {
   socket: null,
   socketRetry: 0,
   socketOpened: false,
+  heardBuffer: null,
 };
 
 const SOCKET_RETRY_MIN = 2000;
@@ -1001,8 +1002,13 @@ function stampLive(entries) {
 
 async function loadHeard() {
   if (!state.selected.length) return;
+  // Buffer websocket heard while the HTTP snapshot is in flight so a late
+  // response cannot wipe completions that arrived during reconnect.
+  const buffered = [];
+  state.heardBuffer = buffered;
   try {
     const data = await api(`/api/heard?nodes=${encodeURIComponent(state.selected.join(","))}&limit=50`);
+    if (state.heardBuffer !== buffered) return;
     state.heardEnabled = Boolean(data.enabled);
     state.heard = data.items || [];
     state.heardLive.clear();
@@ -1012,7 +1018,10 @@ async function loadHeard() {
       list.push(entry);
       state.heardLive.set(entry.node, list);
     }
+    state.heardBuffer = null;
+    for (const message of buffered) onHeard(message);
   } catch {
+    if (state.heardBuffer === buffered) state.heardBuffer = null;
     state.heardEnabled = false;
   }
   renderHeard();
@@ -1165,6 +1174,10 @@ function wireAlerts() {
 }
 
 function onHeard(message) {
+  if (state.heardBuffer) {
+    state.heardBuffer.push(message);
+    return;
+  }
   checkAlerts(message);
   const known = new Set(state.heard.map((entry) => entry.id));
   const fresh = (message.done || []).filter((entry) => !known.has(entry.id));
@@ -1406,10 +1419,14 @@ function connectSocket() {
 }
 
 // A refused handshake hides its status, so ask whether this page now needs a login.
-// Logging in reloads the page, which connects again.
+// Logging in reloads the page, which connects again. Bound so a hung bootstrap
+// cannot block the reconnect timer.
 async function socketNeedsLogin() {
   try {
-    const boot = await api("/api/bootstrap");
+    const boot = await Promise.race([
+      api("/api/bootstrap"),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
+    ]);
     return boot.public === "none" && !boot.user;
   } catch {
     return false;

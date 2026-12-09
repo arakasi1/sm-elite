@@ -77,6 +77,18 @@ class AdminToolsTests(unittest.TestCase):
         self.assertEqual(calls, [["check"]])
         asyncio.run(self.tools.require_folder("sounds", Path("/usr/local/share/asterisk/sounds/"), "[sounds] directory"))
 
+    def test_saves_are_refused_when_helper_omits_folders(self):
+        async def helper(args, stdin=None):
+            return "ok"
+
+        self.tools.demo = False
+        self.tools.run_helper = helper
+        self.assertTrue(asyncio.run(self.tools.check()))
+        self.assertEqual(self.tools.helper_paths, {})
+        self.assertTrue(any("did not report its folders" in item for item in self.tools.path_problems()))
+        with self.assertRaisesRegex(AdminError, "did not report its folders"):
+            asyncio.run(self.tools.require_folder("asterisk", self.dir, "[admin] config_dir"))
+
     def test_demo_write_detects_conflicts(self):
         tools = AdminTools(True, self.dir, self.log, "x", demo=True)
         original = tools.read("iax.conf")
