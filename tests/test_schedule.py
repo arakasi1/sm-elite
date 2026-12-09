@@ -2,8 +2,9 @@ import asyncio
 import tempfile
 import unittest
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from smelite.actions import ActionLog
 from smelite.astdb import NodeDirectory
@@ -61,18 +62,60 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(days_label([1, 3]), "Tue Thu")
 
 
+def utc(*parts):
+    return datetime(*parts, tzinfo=timezone.utc).timestamp()
+
+
+def denver():
+    try:
+        return ZoneInfo("America/Denver")
+    except ZoneInfoNotFoundError:
+        raise unittest.SkipTest("no time zone data")
+
+
+def ticks(zone, start, end, step=10):
+    """Every minute the schedule loop would run between two UTC moments."""
+    found, last, now = [], start, start
+    while now < end:
+        now += step
+        found += due_minutes(last, now, zone)
+        last = max(last, now)
+    return found
+
+
 class TimingTests(unittest.TestCase):
     def test_each_minute_is_due_once(self):
-        self.assertEqual(due_minutes(datetime(2026, 11, 10, 20, 0, 5), datetime(2026, 11, 10, 20, 0, 15)), [])
+        self.assertEqual(due_minutes(utc(2026, 11, 10, 20, 0, 5), utc(2026, 11, 10, 20, 0, 15), timezone.utc), [])
         self.assertEqual(
-            due_minutes(datetime(2026, 11, 10, 19, 59, 55), datetime(2026, 11, 10, 20, 0, 5)),
+            due_minutes(utc(2026, 11, 10, 19, 59, 55), utc(2026, 11, 10, 20, 0, 5), timezone.utc),
             [datetime(2026, 11, 10, 20, 0)],
         )
 
     def test_catch_up_is_limited(self):
-        minutes = due_minutes(datetime(2026, 11, 10, 18, 0), datetime(2026, 11, 10, 20, 0, 30))
+        minutes = due_minutes(utc(2026, 11, 10, 18, 0), utc(2026, 11, 10, 20, 0, 30), timezone.utc)
         self.assertEqual(len(minutes), 5)
         self.assertEqual(minutes[-1], datetime(2026, 11, 10, 20, 0))
+
+    def test_clock_going_back_finds_nothing(self):
+        self.assertEqual(due_minutes(utc(2026, 11, 10, 20, 0, 30), utc(2026, 11, 10, 19, 58), timezone.utc), [])
+
+    def test_fall_back_runs_the_repeated_hour_once(self):
+        # 01:00-01:59 happens twice on 2026-11-01 in Denver.
+        minutes = ticks(denver(), utc(2026, 11, 1, 6, 30), utc(2026, 11, 1, 9, 30))
+        self.assertEqual(len(minutes), len(set(minutes)))
+        self.assertEqual(minutes.count(datetime(2026, 11, 1, 1, 30)), 1)
+        self.assertEqual(minutes[0], datetime(2026, 11, 1, 0, 31))
+        self.assertEqual(minutes[-1], datetime(2026, 11, 1, 2, 30))
+        self.assertEqual(len(minutes), 120)
+
+    def test_spring_forward_runs_the_missing_hour_at_the_gap(self):
+        # 02:00-02:59 never happens on 2026-03-08 in Denver.
+        minutes = ticks(denver(), utc(2026, 3, 8, 8, 30), utc(2026, 3, 8, 9, 30))
+        self.assertIn(datetime(2026, 3, 8, 2, 0), minutes)
+        self.assertIn(datetime(2026, 3, 8, 2, 30), minutes)
+        self.assertEqual(len(minutes), len(set(minutes)))
+        self.assertEqual(minutes, sorted(minutes))
+        self.assertEqual(len(minutes), 120)
 
     def test_runs_at_matches_day_and_time(self):
         tuesday_net = job(days=[1], at="20:00")

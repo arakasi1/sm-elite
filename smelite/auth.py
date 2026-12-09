@@ -171,13 +171,27 @@ class AuthStore(SQLiteStore):
             raise ValueError("that username already exists") from exc
         self._db.commit()
 
-    def update_user(self, name: str, role: str, nodes: list[str] | None) -> None:
+    def update_user(
+        self, name: str, role: str, nodes: list[str] | None, password: str = "", keep_token: str | None = None
+    ) -> None:
+        """Change role and node limit, and the password if one is given, all or nothing.
+
+        A new password ends that user's other sessions, as set_password does.
+        """
         if role not in ROLES:
             raise ValueError("unknown role")
-        cur = self._db.execute("UPDATE users SET role = ?, nodes = ? WHERE name = ?", (role, _node_text(nodes), name))
-        self._db.commit()
+        node_text = _node_text(nodes)
+        if password:
+            _check_password(password)
+            hashed = _hash_password(password)
+        cur = self._db.execute("UPDATE users SET role = ?, nodes = ? WHERE name = ?", (role, node_text, name))
         if cur.rowcount == 0:
+            self._db.rollback()
             raise ValueError("user was not found")
+        if password:
+            self._db.execute("UPDATE users SET password = ? WHERE name = ?", (hashed, name))
+            self._db.execute("DELETE FROM sessions WHERE username = ? AND token != ?", (name, keep_token or ""))
+        self._db.commit()
 
     def set_password(self, name: str, password: str, keep_token: str | None = None) -> None:
         """Replace a password and end that user's other sessions."""

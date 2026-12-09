@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 NODE_SECTION = re.compile(r"^\[(\d{3,7})\]")
@@ -180,7 +181,7 @@ refresh_minutes = 15
 [stats]
 enabled = yes
 ; ASL allows 30 per-node stats requests per minute per IP (2s minimum).
-min_gap_seconds = 2.0
+min_gap_seconds = 2.2
 
 [history]
 enabled = yes
@@ -425,10 +426,19 @@ def import_dvswitch(source: Path, rpt_conf: str, analog_inis: list[Path]) -> str
 
 
 def write_private(path: Path, text: str, owner: str, mode: int) -> None:
-    path.write_text(text, encoding="utf-8")
+    """Write a file holding secrets; it is never readable by anyone outside ``mode``."""
     entry = pwd.getpwnam(owner)
-    os.chown(path, 0, entry.pw_gid)
-    os.chmod(path, mode)
+    fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchown(handle.fileno(), 0, entry.pw_gid)
+            os.fchmod(handle.fileno(), mode)
+            handle.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise
 
 
 def main(argv: list[str]) -> int:

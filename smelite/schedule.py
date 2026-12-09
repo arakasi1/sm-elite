@@ -12,7 +12,7 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_JOBS = 100
 CATCH_UP_MINUTES = 5
+MAX_GAP_MINUTES = 120
 
 
 @dataclass
@@ -157,15 +158,33 @@ def validate(job: Job, *, nodes: list[str], commands: set[str], sounds: set[str]
     return job
 
 
-def due_minutes(last: datetime, now: datetime) -> list[datetime]:
-    """Whole minutes after ``last`` up to ``now``, at most a few, oldest first."""
-    start = last.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    end = now.replace(second=0, microsecond=0)
+def local_minute(stamp: float, zone: tzinfo | None = None) -> datetime:
+    """Naive wall-clock time for an epoch second; ``fold`` is 1 in a repeated hour."""
+    return datetime.fromtimestamp(stamp, zone).replace(tzinfo=None)
+
+
+def due_minutes(last: float, now: float, zone: tzinfo | None = None) -> list[datetime]:
+    """Local minutes to run for the whole minutes after ``last`` up to ``now``, oldest first.
+
+    ``last`` and ``now`` are epoch seconds, so a clock that goes back finds
+    nothing new and catch-up covers at most a few real minutes. When clocks
+    fall back the repeated hour is skipped, since it already ran; when they
+    spring forward the local minutes that never happen run together at the gap.
+    """
+    end = int(now // 60) * 60
+    stamp = max(int(last // 60) * 60 + 60, end - (CATCH_UP_MINUTES - 1) * 60)
     found = []
-    moment = max(start, end - timedelta(minutes=CATCH_UP_MINUTES - 1))
-    while moment <= end:
-        found.append(moment)
-        moment += timedelta(minutes=1)
+    while stamp <= end:
+        moment = local_minute(stamp, zone)
+        if not moment.fold:
+            gap = moment - local_minute(stamp - 60, zone)
+            if timedelta(minutes=1) < gap <= timedelta(minutes=MAX_GAP_MINUTES + 1):
+                skipped = moment - gap + timedelta(minutes=1)
+                while skipped < moment:
+                    found.append(skipped)
+                    skipped += timedelta(minutes=1)
+            found.append(moment)
+        stamp += 60
     return found
 
 

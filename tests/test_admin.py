@@ -61,6 +61,22 @@ class AdminToolsTests(unittest.TestCase):
     def test_missing_helper_reports_error(self):
         self.assertFalse(asyncio.run(self.tools.check()))
 
+    def test_saves_are_refused_when_folders_differ_from_the_helper(self):
+        calls = []
+
+        async def helper(args, stdin=None):
+            calls.append(args)
+            return "ok\nasterisk=/etc/asterisk\nsmelite=/etc/sm-elite\nsounds=/usr/local/share/asterisk/sounds"
+
+        self.tools.run_helper = helper
+        self.assertTrue(asyncio.run(self.tools.check()))
+        self.assertEqual(self.tools.path_problems(), [f"[admin] config_dir is {self.dir}, but the root helper only writes /etc/asterisk"])
+        sha = self.tools.read("rpt.conf")["sha256"]
+        with self.assertRaisesRegex(AdminError, "only writes /etc/asterisk"):
+            asyncio.run(self.tools.write("rpt.conf", "x\n", sha, "tester"))
+        self.assertEqual(calls, [["check"]])
+        asyncio.run(self.tools.require_folder("sounds", Path("/usr/local/share/asterisk/sounds/"), "[sounds] directory"))
+
     def test_demo_write_detects_conflicts(self):
         tools = AdminTools(True, self.dir, self.log, "x", demo=True)
         original = tools.read("iax.conf")
@@ -94,9 +110,29 @@ class HelperWriteTests(unittest.TestCase):
         self.helper = load_helper()
         self.helper.FILES = {"rpt.conf": self.target}
         self.helper.BACKUPS = root / "backups"
+        self.helper.LOCK_FILE = root / "helper.lock"
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_check_reports_fixed_folders(self):
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            self.helper.check()
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "ok")
+        self.assertIn("asterisk=/etc/asterisk", lines)
+        self.assertIn("sounds=/usr/local/share/asterisk/sounds", lines)
+
+    def test_symlinked_target_is_refused(self):
+        real = self.target.with_name("elsewhere")
+        real.write_text("secret\n")
+        self.target.unlink()
+        self.target.symlink_to(real)
+        sha = hashlib.sha256(b"secret\n").hexdigest()
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+            self.run_write(b"new\n", sha)
+        self.assertEqual(real.read_text(), "secret\n")
+        self.assertFalse(self.helper.BACKUPS.exists())
 
     def run_write(self, data: bytes, expected: str):
         stdin = mock.Mock(buffer=io.BytesIO(data))

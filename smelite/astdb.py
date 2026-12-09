@@ -7,8 +7,12 @@ AllScan's asdb.txt replaces directory text for private nodes.
 
 from __future__ import annotations
 
+import logging
+import os
 import time
 from pathlib import Path
+
+log = logging.getLogger("smelite")
 
 
 def parse_directory(text: str) -> dict[str, dict[str, str]]:
@@ -97,10 +101,17 @@ class NodeDirectory:
                 if response.status != 200:
                     self.load_files()
                     return
-                text = await response.text()
+                text = await response.text(errors="replace")
         except OSError:
             self.load_files()
             return
+        if not parse_directory(text):
+            # An empty body or an HTML error page; keep the copy we have.
+            log.warning("node directory download had no entries; keeping %s", self.public_file)
+            self.load_files()
+            return
         self.public_file.parent.mkdir(parents=True, exist_ok=True)
-        self.public_file.write_text(text, encoding="utf-8")
+        temp = self.public_file.with_name(self.public_file.name + ".tmp")
+        temp.write_text(text, encoding="utf-8")
+        os.replace(temp, self.public_file)
         self.load_files()

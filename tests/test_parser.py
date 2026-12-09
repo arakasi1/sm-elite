@@ -99,22 +99,28 @@ class ParserTests(unittest.TestCase):
 
     def test_voter_json(self):
         raw = "\r\n".join([
-            "Client: North",
+            "Client: North Master ActiveMaster",
             "RSSI: 255",
-            "Client: Mix bus",
+            "Client: East Mix",
             "RSSI: 40",
             "Client: West Inactive",
             "RSSI: 0",
+            "Client: mixer",
+            "RSSI: 20",
             "Voted: North",
             "",
         ])
         payload = parse_voter(raw)
         self.assertEqual(payload["voted"], "North")
         roles = {item["name"]: item["role"] for item in payload["clients"]}
-        self.assertEqual(roles["North"], "voted")
-        self.assertEqual(roles["Mix bus"], "mix")
-        self.assertEqual(roles["West Inactive"], "inactive")
+        self.assertEqual(roles, {"North": "voted", "East": "mix", "West": "inactive", "mixer": "normal"})
+        self.assertEqual(payload["clients"][0]["flags"], ["Master", "ActiveMaster"])
         self.assertEqual(payload["clients"][0]["percent"], 100)
+
+    def test_unvoted_master_is_normal(self):
+        payload = parse_voter("Client: North Master\r\nRSSI: 90\r\nClient: South\r\nRSSI: 200\r\nVoted: South\r\n")
+        roles = {item["name"]: item["role"] for item in payload["clients"]}
+        self.assertEqual(roles, {"North": "normal", "South": "voted"})
 
     def test_supermon_status_variables(self):
         variables = {

@@ -43,10 +43,13 @@ class Talkgroup:
     alias: str
     target: str
     network: str = ""
+    tg: str = ""
+    # Built from a [network] section, so the target holds its password whatever the format.
+    secret: bool = False
 
     @property
-    def secret(self) -> bool:
-        return "@" in self.target
+    def public(self) -> str:
+        return self.tg if self.secret else self.target
 
 
 @dataclass
@@ -61,6 +64,7 @@ class Bridge:
 class Layout:
     bridges: dict[str, Bridge] = field(default_factory=dict)
     talkgroups: dict[str, list[Talkgroup]] = field(default_factory=dict)
+    passwords: set[str] = field(default_factory=set)
     error: str = ""
 
 
@@ -95,6 +99,8 @@ def parse_layout(text: str) -> Layout:
         elif kind == "network" and name:
             networks[name.lower()] = {key.lower(): _unquote(value) for key, value in entry.items()}
             networks[name.lower()].setdefault("label", name)
+            if networks[name.lower()].get("password"):
+                layout.passwords.add(networks[name.lower()]["password"])
     for section in parser.sections():
         kind, _, name = section.partition(" ")
         mode = name.strip().upper()
@@ -129,7 +135,7 @@ def _talkgroup(alias: str, value: str, networks: dict[str, dict[str, str]], sect
     target = fmt
     for key, val in values.items():
         target = target.replace("{" + key + "}", val)
-    return Talkgroup(alias, target, net.get("label", ref))
+    return Talkgroup(alias, target, net.get("label", ref), tg=tg, secret=True)
 
 
 def base_mode(mode: str) -> str:
@@ -246,6 +252,8 @@ class DVSwitch:
         for row in layout.talkgroups.get(mode, []):
             if row.target == tune:
                 return f"{row.alias} ({row.network})" if row.network else row.alias
+        if any(password in tune for password in layout.passwords):
+            return "(private)"
         if "@" in tune:
             return tune.rsplit("!", 1)[-1] if "!" in tune else "(private)"
         return tune
@@ -258,9 +266,7 @@ class DVSwitch:
             modes.append({
                 "name": mode,
                 "talkgroups": [
-                    {"id": index, "alias": row.alias, "network": row.network,
-                     "target": row.target.rsplit("!", 1)[-1] if row.secret and "!" in row.target
-                     else "" if row.secret else row.target}
+                    {"id": index, "alias": row.alias, "network": row.network, "target": row.public}
                     for index, row in enumerate(rows)
                 ],
             })

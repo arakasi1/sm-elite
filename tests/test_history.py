@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from smelite.history import HistoryStore, KeyTracker
+from smelite.history import OFFLINE_GRACE, HistoryStore, KeyTracker
 
 
 def snap(rx=False, conns=(), online=True):
@@ -44,10 +44,32 @@ class TrackerTests(unittest.TestCase):
     def test_local_receiver_and_offline_close(self):
         tracker = KeyTracker()
         tracker.observe(snap(rx=True), now=50)
-        done, _ = tracker.observe(snap(online=False), now=58)
+        tracker.observe(snap(rx=True), now=58)
+        self.assertEqual(tracker.observe(snap(online=False), now=59), ([], False))
+        done, changed = tracker.observe(snap(online=False), now=59 + OFFLINE_GRACE)
+        self.assertTrue(changed)
         self.assertEqual(done[0].source, "local")
         self.assertEqual(done[0].desc, "Local radio")
-        self.assertEqual(done[0].ended - done[0].started, 8)
+        self.assertEqual((done[0].started, done[0].ended), (50, 58))
+        self.assertEqual(tracker.live("546050"), [])
+
+    def test_one_failed_poll_keeps_the_keyup_open(self):
+        tracker = KeyTracker()
+        tracker.observe(snap(conns=[conn("2000", True, since_key=0)]), now=1000)
+        done, changed = tracker.observe(snap(online=False), now=1006)
+        self.assertEqual((done, changed), ([], False))
+        done, changed = tracker.observe(snap(conns=[conn("2000", True, since_key=7)]), now=1007)
+        self.assertEqual((done, changed), ([], False))
+        done, _ = tracker.observe(snap(conns=[conn("2000", False, since_unkey=0)]), now=1010)
+        self.assertEqual([(item.started, item.ended) for item in done], [(1000, 1010)])
+
+    def test_local_keyup_is_not_split_by_a_failed_poll(self):
+        tracker = KeyTracker()
+        tracker.observe(snap(rx=True), now=100)
+        tracker.observe(snap(online=False), now=101)
+        tracker.observe(snap(rx=True), now=102)
+        done, _ = tracker.observe(snap(), now=105)
+        self.assertEqual([(item.started, item.ended) for item in done], [(100, 105)])
 
     def test_drops_blips(self):
         tracker = KeyTracker()

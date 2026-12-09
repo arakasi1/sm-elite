@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 SOUND_EXTS = {".ulaw": 8000, ".ul": 8000, ".alaw": 8000, ".gsm": 1650, ".sln": 16000, ".wav": None, ".g722": 8000}
-SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,120}$")
-ANNOUNCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,120}")
+ANNOUNCE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 ANNOUNCE_DIR = "announcements"
 SCOPES = {"local": "localplay", "links": "playback"}
 TEMP_DIR = Path(tempfile.gettempdir()) / "smelite-tts"
@@ -53,8 +53,15 @@ def clean_text(text: str, limit: int) -> str:
 
 
 class Sounds:
-    def __init__(self, settings, helper: Callable[[list[str], bytes | None], Awaitable[str]], demo: bool = False):
+    def __init__(
+        self,
+        settings,
+        helper: Callable[[list[str], bytes | None], Awaitable[str]],
+        demo: bool = False,
+        check_folder: Callable[[], Awaitable[None]] | None = None,
+    ):
         self.dir = settings.sounds_dir
+        self.check_folder = check_folder
         self.voices_dir = settings.voices_dir
         self.piper = settings.piper
         self.sox = settings.sox
@@ -93,7 +100,7 @@ class Sounds:
                 if rate == 0:
                     continue
                 name = path.relative_to(self.dir).with_suffix("").as_posix()
-                if not SAFE_NAME.match(name) or ".." in name or name in entries:
+                if not SAFE_NAME.fullmatch(name) or ".." in name or name in entries:
                     continue
                 seconds = round(path.stat().st_size / rate, 1) if rate else None
                 entries[name] = self._entry(name, seconds)
@@ -141,8 +148,9 @@ class Sounds:
         return base, seconds
 
     async def save(self, name: str, text: str, voice: str) -> dict:
-        if not ANNOUNCE_NAME.match(name):
+        if not ANNOUNCE_NAME.fullmatch(name):
             raise SoundError("use lowercase letters, numbers, - and _ for the name (up to 40)")
+        await self._check_folder()
         base, seconds = await self.speak(text, voice)
         if self.demo:
             self._demo_saved[f"{ANNOUNCE_DIR}/{name}"] = seconds
@@ -159,7 +167,7 @@ class Sounds:
 
     async def upload(self, name: str, filename: str, data: bytes) -> dict:
         """Convert an uploaded MP3 or WAV file and save it as an announcement."""
-        if not ANNOUNCE_NAME.match(name):
+        if not ANNOUNCE_NAME.fullmatch(name):
             raise SoundError("use lowercase letters, numbers, - and _ for the name (up to 40)")
         kind = UPLOAD_TYPES.get(Path(filename).suffix.lower())
         if kind is None:
@@ -174,6 +182,7 @@ class Sounds:
             return self._entry(f"{ANNOUNCE_DIR}/{name}", seconds)
         if not self.upload_ready():
             raise SoundError("uploads need sox on the node")
+        await self._check_folder()
         if self._lock.locked():
             raise SoundError("another sound is being prepared; try again in a moment")
         async with self._lock:
@@ -200,12 +209,17 @@ class Sounds:
 
     async def delete(self, name: str) -> None:
         short = name.removeprefix(ANNOUNCE_DIR + "/")
-        if not ANNOUNCE_NAME.match(short):
+        if not ANNOUNCE_NAME.fullmatch(short):
             raise SoundError("only saved announcements can be deleted")
         if self.demo:
             self._demo_saved.pop(f"{ANNOUNCE_DIR}/{short}", None)
             return
+        await self._check_folder()
         await self.helper(["sound-delete", short], None)
+
+    async def _check_folder(self) -> None:
+        if self.check_folder is not None and not self.demo:
+            await self.check_folder()
 
     async def _run(self, argv: list[str], stdin: bytes | None = None, label: str = "") -> None:
         label = label or Path(argv[0]).name

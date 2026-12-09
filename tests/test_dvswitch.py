@@ -49,6 +49,13 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(texas.secret)
         self.assertEqual(layout.bridges["1999"].modes, ["DMR", "YSF"])
 
+    def test_network_rows_are_secret_in_any_format(self):
+        layout = parse_layout("[network tgif]\npassword = hunter2\nformat = {tg}#{password}\n[mode DMR]\nTGIF = @tgif 31665\n")
+        (row,) = layout.talkgroups["DMR"]
+        self.assertEqual(row.target, "31665#hunter2")
+        self.assertTrue(row.secret)
+        self.assertEqual(row.public, "31665")
+
     def test_quoted_targets_keep_spaces(self):
         layout = parse_layout('[mode DSTAR]\nUnlink = "       U"\n')
         self.assertEqual(layout.talkgroups["DSTAR"][0].target, "       U")

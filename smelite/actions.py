@@ -65,18 +65,24 @@ class ActionLog(SQLiteStore):
         self._db.commit()
         self.prune(now)
 
-    def recent(self, limit: int = 200, before: float | None = None) -> list[dict[str, Any]]:
+    def recent(self, limit: int = 200, before: float | None = None, before_id: int | None = None) -> list[dict[str, Any]]:
+        """Newest first. Page with the last row's exact ``at`` and ``id``, so equal times are neither repeated nor skipped."""
         limit = max(1, min(limit, 1000))
         if before is None:
             rows = self._db.execute("SELECT * FROM actions ORDER BY at DESC, id DESC LIMIT ?", (limit,))
-        else:
+        elif before_id is None:
             rows = self._db.execute(
                 "SELECT * FROM actions WHERE at < ? ORDER BY at DESC, id DESC LIMIT ?", (before, limit),
+            )
+        else:
+            rows = self._db.execute(
+                "SELECT * FROM actions WHERE at < ? OR (at = ? AND id < ?) ORDER BY at DESC, id DESC LIMIT ?",
+                (before, before, before_id, limit),
             )
         return [
             {
                 "id": row["id"],
-                "at": round(row["at"], 1),
+                "at": row["at"],
                 "user": row["user"],
                 "peer": row["peer"],
                 "action": row["action"],

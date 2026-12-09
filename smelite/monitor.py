@@ -13,7 +13,8 @@ import logging
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import aiohttp
@@ -39,6 +40,9 @@ log = logging.getLogger("smelite")
 _UPTIME_RE = re.compile(r"(\d+)")
 POLITE_POLL = 0.5
 POLITE_CLEAR = 1.5
+RETRY_AFTER_MAX = 300.0
+SEND_TIMEOUT = 2.0
+LOOP_RETRY = 5.0
 
 
 class Hub:
@@ -46,16 +50,21 @@ class Hub:
 
     def __init__(self):
         self.clients: dict[Any, set[str]] = {}
+        self.transports: dict[Any, Any] = {}
         self.snapshots: dict[str, dict] = {}
-        self.voters: dict[str, dict] = {}
+        # Keyed by (watched node, voter id); a voter id need not be a node anyone subscribes to.
+        self.voters: dict[tuple[str, str], dict] = {}
         self.activities: dict[str, dict] = {}
         self.live_heard: dict[str, list[dict]] = {}
 
-    def add(self, ws: Any) -> None:
+    def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
+        if transport is not None:
+            self.transports[ws] = transport
 
     def remove(self, ws: Any) -> None:
         self.clients.pop(ws, None)
+        self.transports.pop(ws, None)
 
     def subscribe(self, ws: Any, nodes: set[str]) -> None:
         if ws in self.clients:
@@ -69,28 +78,34 @@ class Hub:
 
     async def _send(self, ws: Any, payload: dict) -> bool:
         try:
-            await ws.send_json(payload)
+            await asyncio.wait_for(ws.send_json(payload), SEND_TIMEOUT)
             return True
+        except asyncio.TimeoutError:
+            # A reader that stopped draining; close() would wait on the same full buffer.
+            log.info("websocket: dropped a client that stopped reading")
+            transport = self.transports.get(ws)
+            if transport is not None:
+                transport.abort()
+            return False
         except (ConnectionError, RuntimeError, OSError):
             return False
 
     async def publish(self, payload: dict, only: str | None = None) -> None:
-        dead = []
-        for ws, nodes in list(self.clients.items()):
-            if only is not None and only not in nodes:
-                continue
-            if not await self._send(ws, payload):
-                dead.append(ws)
-        for ws in dead:
-            self.clients.pop(ws, None)
+        targets = [ws for ws, nodes in list(self.clients.items()) if only is None or only in nodes]
+        if not targets:
+            return
+        sent = await asyncio.gather(*(self._send(ws, payload) for ws in targets))
+        for ws, ok in zip(targets, sent):
+            if not ok:
+                self.remove(ws)
 
     async def publish_node(self, snapshot: dict) -> None:
         self.snapshots[snapshot["node"]] = snapshot
         await self.publish({"type": "snapshot", "data": snapshot}, only=snapshot["node"])
 
-    async def publish_voter(self, node: str, payload: dict) -> None:
-        self.voters[node] = payload
-        await self.publish({"type": "voter", "node": node, "data": payload}, only=node)
+    async def publish_voter(self, owner: str, node: str, payload: dict) -> None:
+        self.voters[(owner, node)] = payload
+        await self.publish({"type": "voter", "node": node, "data": payload}, only=owner)
 
     async def publish_stats(self, payload: dict) -> None:
         self.activities[payload["node"]] = payload
@@ -102,15 +117,21 @@ class Hub:
 
     async def replay(self, ws: Any) -> None:
         nodes = self.clients.get(ws, set())
+        messages = []
         for node in nodes:
             if node in self.snapshots:
-                await self._send(ws, {"type": "snapshot", "data": self.snapshots[node]})
+                messages.append({"type": "snapshot", "data": self.snapshots[node]})
             if self.live_heard.get(node):
-                await self._send(ws, {"type": "heard", "node": node, "done": [], "live": self.live_heard[node]})
-            if node in self.voters:
-                await self._send(ws, {"type": "voter", "node": node, "data": self.voters[node]})
-        for payload in self.activities.values():
-            await self._send(ws, {"type": "stats", "data": payload})
+                messages.append({"type": "heard", "node": node, "done": [], "live": self.live_heard[node]})
+            for (owner, voter), payload in list(self.voters.items()):
+                if owner == node:
+                    messages.append({"type": "voter", "node": voter, "data": payload})
+        for payload in list(self.activities.values()):
+            messages.append({"type": "stats", "data": payload})
+        for message in messages:
+            if not await self._send(ws, message):
+                self.remove(ws)
+                return
 
 
 def _offline(node: str, desc: str, message: str) -> dict:
@@ -170,7 +191,12 @@ class Engine:
             demo=settings.demo,
             smelite_dir=settings.config_dir,
         )
-        self.sounds = Sounds(settings, self.admin.run_helper, demo=settings.demo)
+        self.sounds = Sounds(
+            settings,
+            self.admin.run_helper,
+            demo=settings.demo,
+            check_folder=lambda: self.admin.require_folder("sounds", settings.sounds_dir, "[sounds] directory"),
+        )
         self.dvswitch = DVSwitch(settings.dvswitch_file, demo=settings.demo)
         self._demo_access: dict[tuple[str, str], dict[str, str]] = {}
         self.hub = Hub()
@@ -203,7 +229,7 @@ class Engine:
             self.directory.load_files()
             try:
                 await self.directory.refresh(self.http)
-            except (aiohttp.ClientError, OSError) as exc:
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
                 log.warning("node directory refresh failed: %s", exc)
         self._tasks = [
             asyncio.create_task(self._poll_loop(), name="poll"),
@@ -211,6 +237,17 @@ class Engine:
             asyncio.create_task(self._directory_loop(), name="directory"),
             asyncio.create_task(self._schedule_loop(), name="schedule"),
         ]
+        for task in self._tasks:
+            task.add_done_callback(self._task_done)
+
+    def _task_done(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            log.error("background task %s stopped: %s", task.get_name(), exc, exc_info=exc)
+        elif not self.stop.is_set():
+            log.error("background task %s stopped unexpectedly", task.get_name())
 
     async def close(self) -> None:
         self.stop.set()
@@ -241,24 +278,28 @@ class Engine:
 
     async def _poll_loop(self) -> None:
         while not self.stop.is_set():
-            watched = self.hub.wanted()
-            polled = set(watched)
-            if self._recording():
-                polled |= set(self.settings.monitored_ids())
-            if not polled:
-                await asyncio.sleep(1)
-                continue
             interval = 1.0
-            for node_id in polled:
-                cfg = self.settings.node_by_id(node_id)
-                if cfg is not None:
-                    interval = min(interval, max(0.4, cfg.poll_interval))
-            # Hosts are polled side by side; nodes on one host still go in order.
-            # The task group cancels and awaits the other hosts if one fails.
-            async with asyncio.TaskGroup() as group_tasks:
-                for group in self._host_groups(polled):
-                    group_tasks.create_task(self._poll_group(group, watched))
-            self._prune()
+            try:
+                watched = self.hub.wanted()
+                polled = set(watched)
+                if self._recording():
+                    polled |= set(self.settings.monitored_ids())
+                if not polled:
+                    await asyncio.sleep(1)
+                    continue
+                for node_id in polled:
+                    cfg = self.settings.node_by_id(node_id)
+                    if cfg is not None:
+                        interval = min(interval, max(0.4, cfg.poll_interval))
+                # Hosts are polled side by side; nodes on one host still go in order.
+                # The task group cancels and awaits the other hosts if one fails.
+                async with asyncio.TaskGroup() as group_tasks:
+                    for group in self._host_groups(polled):
+                        group_tasks.create_task(self._poll_group(group, watched))
+                self._prune()
+            except Exception:
+                log.exception("poll: cycle failed; retrying in %.0f seconds", LOOP_RETRY)
+                interval = LOOP_RETRY
             await asyncio.sleep(interval)
 
     def _host_groups(self, nodes: set[str]) -> list[list[str]]:
@@ -278,7 +319,7 @@ class Engine:
             if cfg is not None and node_id == cfg.node and node_id in watched:
                 for voter_node in cfg.voters:
                     payload = await self._poll_voter(voter_node)
-                    await self.hub.publish_voter(voter_node, payload)
+                    await self.hub.publish_voter(node_id, voter_node, payload)
 
     async def _record(self, snapshot: dict) -> None:
         if not self._recording():
@@ -287,7 +328,12 @@ class Engine:
         finished, changed = self.keys.observe(snapshot, now)
         if not changed:
             return
-        done = [self.history.add(keyup).as_dict(now) for keyup in finished]
+        done = []
+        for keyup in finished:
+            try:
+                done.append(self.history.add(keyup).as_dict(now))
+            except sqlite3.Error as exc:
+                log.warning("last heard: could not store a key-up on %s: %s", keyup.node, exc)
         live = [keyup.as_dict(now) for keyup in self.keys.live(snapshot["node"])]
         await self.hub.publish_heard(snapshot["node"], done, live)
 
@@ -296,7 +342,11 @@ class Engine:
         if not self._recording() or now - self._pruned_at < 3600:
             return
         self._pruned_at = now
-        removed = self.history.prune(now)
+        try:
+            removed = self.history.prune(now)
+        except sqlite3.Error as exc:
+            log.warning("last heard: could not remove old entries: %s", exc)
+            return
         if removed:
             log.info("last heard: removed %d entries older than %d days", removed, self.history.keep_days)
 
@@ -413,10 +463,14 @@ class Engine:
                 await asyncio.sleep(2)
                 continue
             node = nodes[0]
-            if not self.settings.demo:
+            try:
+                # Demo fetches never await, so the limiter is also what yields to the loop.
                 await self.stats_limit.wait()
-            activity = await self._fetch_stats(node)
-            await self.hub.publish_stats(activity.as_dict())
+                activity = await self._fetch_stats(node)
+                await self.hub.publish_stats(activity.as_dict())
+            except Exception:
+                log.exception("stats: update for %s failed; retrying in %.0f seconds", node, LOOP_RETRY)
+                await asyncio.sleep(LOOP_RETRY)
 
     def _favorite_nodes(self) -> list[str]:
         try:
@@ -434,14 +488,24 @@ class Engine:
 
     def _retry_after(self, response: aiohttp.ClientResponse) -> float:
         raw = (response.headers.get("Retry-After") or "").strip()
+        seconds = 15.0
         if raw.isdigit():
-            return float(raw)
-        return 15.0
+            seconds = float(raw)
+        elif raw:
+            try:
+                when = parsedate_to_datetime(raw)
+            except (TypeError, ValueError):
+                when = None
+            if when is not None and when.tzinfo is not None:
+                seconds = (when - datetime.now(timezone.utc)).total_seconds()
+        seconds = min(max(seconds, 0.0), RETRY_AFTER_MAX)
+        log.warning("stats: rate limited, backing off %.0f seconds", seconds)
+        return seconds
 
     async def _fetch_stats(self, node: str):
         now = time.time()
         if self.settings.demo:
-            return demo.stats_for(node, now)
+            return self.stats.remember(demo.stats_for(node, now))
         if self.http is None:
             return self.stats.observe(Sample(node=node, error="stats client is not ready", at=now), now)
         url = STATS_NODE_URL.format(node=node)
@@ -455,24 +519,33 @@ class Engine:
                 payload = await response.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
             return self.stats.observe(Sample(node=node, error="stats unavailable", at=now), now)
-        return self.stats.observe(parse_stats_payload(node, payload, now), now)
+        try:
+            sample = parse_stats_payload(node, payload, now)
+        except (AttributeError, TypeError, ValueError):
+            sample = Sample(node=node, error="stats unparseable", at=now)
+        return self.stats.observe(sample, now)
 
     async def _directory_loop(self) -> None:
         while not self.stop.is_set():
             if not self.settings.demo and self.directory.needs_refresh() and self.http is not None:
                 try:
                     await self.directory.refresh(self.http)
-                except (aiohttp.ClientError, OSError) as exc:
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
                     log.warning("node directory refresh failed: %s", exc)
+                except Exception:
+                    log.exception("node directory refresh failed")
             await asyncio.sleep(30)
 
     async def _schedule_loop(self) -> None:
-        last = datetime.now()
+        last = time.time()
         while not self.stop.is_set():
             await asyncio.sleep(10)
-            now = datetime.now()
-            minutes = due_minutes(last, now) if now >= last else []
-            last = now
+            now = time.time()
+            if now < last - 3600:
+                log.warning("schedule: the clock went back %.0f seconds; carrying on from now", last - now)
+                last = now
+            minutes = due_minutes(last, now)
+            last = max(last, now)
             if self.schedule is None or not minutes:
                 continue
             for moment in minutes:
@@ -586,7 +659,7 @@ class Engine:
 
     async def _play(self, local: str, path: str, scope: str, actor: str) -> None:
         log.info("sound: %s played %s on %s (%s)", actor, path, local, scope)
-        result = await self.run_command(f"rpt {SCOPES[scope]} {local} {path}", local)
+        result = await self.run_command(check_command(f"rpt {SCOPES[scope]} {local} {path}"), local)
         if result.lower().startswith("error"):
             raise AmiError(result)
 
@@ -607,7 +680,7 @@ class Engine:
             return
         try:
             await self._play(local, path, scope, actor)
-        except (AmiError, OSError) as exc:
+        except (AmiError, OSError, ValueError) as exc:
             log.warning("sound: %s on %s failed after waiting: %s", name, local, exc)
             self.record(actor, "sound not played", node=local, target=name, detail=str(exc))
 

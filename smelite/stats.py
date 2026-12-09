@@ -130,13 +130,13 @@ class StatsCache:
 
     memory: dict[str, _Memory] = field(default_factory=dict)
     latest: dict[str, Activity] = field(default_factory=dict)
+    # Monotonic scan stamps; ``Activity.updated`` stays wall-clock for the page.
+    seen: dict[str, float] = field(default_factory=dict)
 
     def observe(self, sample: Sample, now: float | None = None) -> Activity:
         now = time.time() if now is None else now
         if sample.error:
-            activity = Activity(node=sample.node, error=sample.error, updated=now)
-            self.latest[sample.node] = activity
-            return activity
+            return self.remember(Activity(node=sample.node, error=sample.error, updated=now))
         previous = self.memory.get(sample.node)
         memory, tx_pct = fold_activity(previous, sample, now)
         self.memory[sample.node] = memory
@@ -150,15 +150,23 @@ class StatsCache:
             keyed=sample.keyed or tx_pct > 5,
             updated=now,
         )
-        self.latest[sample.node] = activity
+        return self.remember(activity)
+
+    def remember(self, activity: Activity) -> Activity:
+        self.latest[activity.node] = activity
+        self.seen[activity.node] = time.monotonic()
         return activity
 
     def get(self, node: str) -> Activity | None:
         return self.latest.get(node)
 
     def stale_first(self, nodes: list[str]) -> list[str]:
-        """Oldest successful/failed sample first so a long list still rotates."""
-        return sorted(nodes, key=lambda node: self.latest[node].updated if node in self.latest else 0.0)
+        """Oldest successful/failed sample first so a long list still rotates.
+
+        Ordered on the monotonic clock so a wall-clock step cannot pin the scan
+        on one node.
+        """
+        return sorted(nodes, key=lambda node: self.seen.get(node, float("-inf")))
 
 
 class StatsLimiter:

@@ -10,7 +10,10 @@ The dashboard runs as an ordinary account. Anything that needs root goes through
 
 - writes only `rpt.conf`, `iax.conf`, `extensions.conf`, `/etc/sm-elite/asdb.txt`, and `/etc/sm-elite/node_info.ini`, and only when the file still matches the version the editor loaded
 - writes SM-Elite's own config files in `/etc/sm-elite` when restoring a settings backup, keeping each file's owner and mode
-- keeps the last 20 versions of each file in `/var/backups/smelite` (mode 600)
+- keeps the last 20 versions of each file in `/var/backups/smelite` (mode 600); `apt purge sm-elite` deletes them
+- refuses a file that is a symlink, and handles one save at a time
 - saves and deletes announcements in the Asterisk sounds folder
 - restarts the DVSwitch bridge services and SM-Elite itself, and starts the node status updater, and no other services
 - schedules reboot and power off five seconds out, so the page can answer first
+
+The helper's folders are fixed: `/etc/asterisk`, `/etc/sm-elite`, and `/usr/local/share/asterisk/sounds`. If `[admin] config_dir`, `[sounds] directory`, or SM-Elite's own config folder point anywhere else, the Admin page says so, and saving files, restoring config from a settings backup, and saving or deleting announcements are refused.

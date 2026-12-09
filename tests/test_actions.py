@@ -28,6 +28,19 @@ class ActionLogTests(unittest.TestCase):
         older = self.log.recent(10, before=rows[-1]["at"])
         self.assertEqual([row["target"] for row in older], ["2002", "2001", "2000"])
 
+    def test_paging_with_close_and_equal_times_loses_nothing(self):
+        for n in range(450):
+            self.log.add("op", "connect", target=str(n), now=1000.0 + (n // 3) * 0.04)
+        seen, before, before_id = [], None, None
+        while True:
+            page = self.log.recent(200, before, before_id)
+            if not page:
+                break
+            seen += [row["target"] for row in page]
+            before, before_id = page[-1]["at"], page[-1]["id"]
+        self.assertEqual(sorted(seen, key=int), [str(n) for n in range(450)])
+        self.assertEqual(len(seen), len(set(seen)))
+
     def test_long_and_multiline_text_is_clipped(self):
         self.log.add("op", "speak", detail="line one\nline two " + "x" * 400, now=1000.0)
         (row,) = self.log.recent()

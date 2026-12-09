@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .parser import voter_role
 from .stats import Activity
 
 DEMO_NODES = ("1998", "1999")
@@ -109,23 +110,15 @@ def voter(node: str, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     voted = "North" if int(now) % 10 < 6 else "South"
     clients = [
-        {"name": "North", "rssi": 210 if voted == "North" else 120},
-        {"name": "South", "rssi": 200 if voted == "South" else 90},
-        {"name": "Mix", "rssi": 40},
-        {"name": "West Inactive", "rssi": 0},
+        {"name": "North", "flags": ["Master", "ActiveMaster"], "rssi": 210 if voted == "North" else 120},
+        {"name": "South", "flags": [], "rssi": 200 if voted == "South" else 90},
+        {"name": "East", "flags": ["Mix"], "rssi": 40},
+        {"name": "West", "flags": ["Inactive"], "rssi": 0},
     ]
     for client in clients:
         rssi = client["rssi"]
         client["percent"] = 100 if rssi == 255 else max(0, min(100, int(rssi * 0.35 + 10)))
-        name = client["name"].lower()
-        if client["name"] == voted:
-            client["role"] = "voted"
-        elif "mix" in name:
-            client["role"] = "mix"
-        elif "inactive" in name:
-            client["role"] = "inactive"
-        else:
-            client["role"] = "normal"
+        client["role"] = voter_role(client["name"], client["flags"], voted)
     return {"node": node, "voted": voted, "clients": clients}
 
 

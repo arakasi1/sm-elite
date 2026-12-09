@@ -204,6 +204,25 @@ class EndpointTests(AioHTTPTestCase):
         refused = await self.post("/api/users/ada", self.op, json={"role": "viewer"})
         self.assertEqual(refused.status, 401)
 
+    async def test_rejected_user_edit_changes_nothing(self):
+        other = self.engine.auth.create_session(self.engine.auth.get_user("op"))
+        for body in ({"role": "superuser"}, {"nodes": ["abc"]}, {"nodes": 5}):
+            response = await self.post("/api/users/op", self.ada, json={**body, "password": "new-password-1"})
+            self.assertEqual(response.status, 400, body)
+        self.assertEqual((await self.post("/api/users/op", self.ada, json={"password": "short"})).status, 400)
+        self.assertIsNone(self.engine.auth.verify("op", "new-password-1"))
+        self.assertIsNotNone(self.engine.auth.verify("op", "long-password"))
+        self.assertIsNotNone(self.engine.auth.user_for_token(other))
+
+    async def test_omitting_nodes_keeps_the_limit(self):
+        self.engine.auth.update_user("op", "operator", ["1998"])
+        response = await self.post("/api/users/op", self.ada, json={"role": "operator"})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.engine.auth.get_user("op").nodes, ("1998",))
+        cleared = await self.post("/api/users/op", self.ada, json={"role": "operator", "nodes": []})
+        self.assertEqual(cleared.status, 200)
+        self.assertIsNone(self.engine.auth.get_user("op").nodes)
+
     async def test_backup_needs_admin_and_password(self):
         self.assertEqual((await self.post("/api/admin/settings-backup", self.op, json={"password": "long-password"})).status, 403)
         self.assertEqual((await self.post("/api/admin/settings-backup", self.ada, json={"password": "wrong"})).status, 403)

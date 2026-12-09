@@ -91,7 +91,8 @@ class SoundsTests(unittest.TestCase):
 
     def test_resolve_only_library_names(self):
         self.assertEqual(self.sounds.resolve("reboot"), str(self.dir / "reboot"))
-        for bad in ("../etc/passwd", "bad name", "/tmp/x", "missing"):
+        (self.dir / "sneaky\n.ulaw").write_bytes(b"\xff" * 80)
+        for bad in ("../etc/passwd", "bad name", "/tmp/x", "missing", "sneaky\n"):
             with self.assertRaises(SoundError):
                 self.sounds.resolve(bad)
 

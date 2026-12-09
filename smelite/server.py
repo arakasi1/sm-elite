@@ -178,7 +178,8 @@ async def forwarded(request: web.Request, handler):
         proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
         if proto in {"http", "https"}:
             changes["scheme"] = proto
-        hops = [hop.strip() for hop in request.headers.get("X-Forwarded-For", "").split(",") if hop.strip()]
+        joined = ",".join(request.headers.getall("X-Forwarded-For", []))
+        hops = [hop.strip() for hop in joined.split(",") if hop.strip()]
         if hops:
             changes["remote"] = hops[-1]
         if changes:
@@ -405,8 +406,8 @@ def _reserve_attempt(engine: Engine, peer: str, now: float) -> bool:
     """Count an attempt as failed before checking it, or refuse when the peer is at the limit.
 
     The check and the write happen with no await between them, so requests
-    that verify at the same time each take their own slot. A successful login
-    clears the peer's count.
+    that verify at the same time each take their own slot. A right password
+    gives its own slot back with _release_attempt.
     """
     recent = _recent_failures(engine, peer, now)
     if len(recent) >= FAILURE_LIMIT:
@@ -478,7 +479,7 @@ async def login(request: web.Request) -> web.Response:
         known = engine.auth.get_user(name) is not None
         _log(request, "login failed", user=name if known else "", detail="" if known else "unknown username")
         return web.json_response({"error": "login failed"}, status=401)
-    engine.login_failures.pop(peer, None)
+    _release_attempt(engine, peer, now)
     _log(request, "log in", user=user.name)
     token = engine.auth.create_session(user)
     response = web.json_response({"user": _user_payload(user)})
@@ -518,9 +519,11 @@ async def actions_list(request: web.Request) -> web.Response:
     try:
         limit = int(request.query.get("limit", "200"))
         before = float(request.query["before"]) if request.query.get("before") else None
+        before_id = int(request.query["before_id"]) if request.query.get("before_id") else None
     except ValueError as exc:
-        raise ValueError("limit and before must be numbers") from exc
-    return web.json_response({"items": engine.actions.recent(limit, before), "keep_days": engine.actions.keep_days})
+        raise ValueError("limit, before and before_id must be numbers") from exc
+    items = engine.actions.recent(limit, before, before_id)
+    return web.json_response({"items": items, "keep_days": engine.actions.keep_days})
 
 
 async def users_list(request: web.Request) -> web.Response:
@@ -560,14 +563,13 @@ async def users_update(request: web.Request) -> web.Response:
         return web.json_response({"error": "user was not found"}, status=404)
     body = await _json(request)
     role = str(body.get("role") or current.role)
-    nodes = _nodes_field(body)
+    nodes = _nodes_field(body) if "nodes" in body else list(current.nodes or []) or None
     admins = [item for item in engine.auth.list_users() if item["role"] == "admin"]
     if current.role == "admin" and role != "admin" and len(admins) == 1:
         return web.json_response({"error": "the last admin must stay an admin"}, status=400)
     password = str(body.get("password") or "")
-    if password:
-        engine.auth.set_password(name, password, keep_token=request["token"] if name == request["user"].name else None)
-    engine.auth.update_user(name, role, nodes)
+    keep_token = request["token"] if name == request["user"].name else None
+    engine.auth.update_user(name, role, nodes, password, keep_token=keep_token)
     changes = [role, f"nodes {', '.join(map(str, nodes))}" if nodes else "all nodes"]
     if password:
         changes.append("password reset")
@@ -994,9 +996,16 @@ def _admin(request: web.Request):
 
 async def _confirm_password(request: web.Request, user, body: dict) -> None:
     engine: Engine = request.app["engine"]
+    peer = request.remote or "local"
+    now = time.time()
+    if not _reserve_attempt(engine, peer, now):
+        raise web.HTTPTooManyRequests(
+            text=json.dumps({"error": "too many attempts; wait a few minutes"}), content_type="application/json",
+        )
     confirmed = await engine.auth.verify_async(user.name, str(body.get("password") or ""))
     if confirmed is None:
         raise web.HTTPForbidden(text=json.dumps({"error": "password is incorrect"}), content_type="application/json")
+    _release_attempt(engine, peer, now)
     # verify_async returns the account as it is now; it may have been demoted meanwhile.
     if not confirmed.allows("admin"):
         raise web.HTTPForbidden(text=json.dumps({"error": "admin required"}), content_type="application/json")
@@ -1005,9 +1014,12 @@ async def _confirm_password(request: web.Request, user, body: dict) -> None:
 async def admin_info(request: web.Request) -> web.Response:
     engine: Engine = request.app["engine"]
     _admin(request)
+    helper_ok = await engine.admin.check()
     return web.json_response({
         "files": engine.admin.files(),
-        "helper_ok": await engine.admin.check(),
+        "helper_ok": helper_ok,
+        "helper_paths": {key: str(path) for key, path in (engine.admin.helper_paths or {}).items()},
+        "path_problems": engine.admin.path_problems(engine.settings.sounds_dir) if helper_ok else [],
         "log_file": str(engine.admin.log_file),
         "nodes": engine.settings.monitored_ids(),
     })
@@ -1344,7 +1356,7 @@ async def command(request: web.Request) -> web.Response:
     local = str(body.get("node") or "").strip()
     if local not in engine.settings.monitored_ids() or not user.can_command(local):
         return web.json_response({"error": "not allowed on this node"}, status=403)
-    action = str(body.get("action") or "")
+    action = str(body.get("action") or "").strip().lower()
     target = str(body.get("target") or "").strip() or None
     if action == "custom":
         configured = {item.command for item in engine.settings.commands}
@@ -1379,7 +1391,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
         raise web.HTTPUnauthorized(text="login required")
     socket = web.WebSocketResponse(heartbeat=20)
     await socket.prepare(request)
-    engine.hub.add(socket)
+    engine.hub.add(socket, request.transport)
     try:
         async for message in socket:
             if message.type != WSMsgType.TEXT:
@@ -1390,12 +1402,15 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 payload = json.loads(message.data)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(payload, dict):
+                continue
             action = payload.get("action")
             if action == "ping":
                 await socket.send_json({"type": "pong"})
             elif action == "subscribe":
                 known = set(engine.settings.monitored_ids())
-                requested = {str(node) for node in payload.get("nodes") or [] if str(node) in known}
+                nodes = payload.get("nodes")
+                requested = {str(node) for node in nodes if str(node) in known} if isinstance(nodes, list) else set()
                 engine.hub.subscribe(socket, requested)
                 await engine.hub.replay(socket)
     finally:

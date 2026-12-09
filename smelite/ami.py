@@ -61,6 +61,8 @@ class AmiClient:
     async def request(self, lines: list[str], timeout: float = 8.0) -> str:
         if not self.alive:
             raise AmiError("AMI connection is closed")
+        if any("\r" in line or "\n" in line for line in lines):
+            raise ValueError("AMI header contains a line break")
         action_id = str(uuid.uuid4())
         payload = "\r\n".join([*lines, f"ActionID: {action_id}", "", ""])
         self.writer.write(payload.encode())
@@ -90,6 +92,11 @@ class AmiClient:
             f"COMMAND: {which}",
             f"NODE: {node}",
         ])
+
+    def abort(self) -> None:
+        """Drop the connection now, without a logoff or waiting."""
+        self.alive = False
+        self.writer.transport.abort()
 
     async def close(self) -> None:
         self.alive = False
@@ -182,6 +189,12 @@ class AmiPool:
             except AmiError:
                 self._clients.pop(key, None)
                 await client.close()
+                raise
+            except BaseException:
+                # Cancelled or failed mid-request: a reply may still be on its
+                # way, and the next request would take it for its own.
+                self._clients.pop(key, None)
+                client.abort()
                 raise
 
     async def close(self) -> None:

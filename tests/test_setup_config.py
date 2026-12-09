@@ -2,9 +2,11 @@ import configparser
 import contextlib
 import importlib.util
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from smelite.dvswitch import base_mode, parse_layout
 
@@ -239,6 +241,25 @@ class DVSwitchImportTests(unittest.TestCase):
         self.assertEqual(base_mode("YSFN"), "YSF")
         self.assertEqual(base_mode("ysfw"), "YSF")
         self.assertEqual(base_mode("DMR"), "DMR")
+
+
+class WritePrivateTests(unittest.TestCase):
+    def test_file_is_never_readable_by_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nodes.ini"
+            seen = []
+
+            def fchown(fd, uid, gid):
+                seen.append(os.fstat(fd).st_mode & 0o777)
+
+            entry = mock.Mock(pw_gid=os.getegid())
+            with mock.patch.object(setup_config.os, "fchown", fchown), \
+                    mock.patch.object(setup_config.pwd, "getpwnam", return_value=entry):
+                setup_config.write_private(path, "[1998]\npass = secret\n", "smelite", 0o640)
+            self.assertEqual(seen, [0o600])
+            self.assertEqual(path.read_text(), "[1998]\npass = secret\n")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+            self.assertEqual([item.name for item in Path(tmp).iterdir()], ["nodes.ini"])
 
 
 if __name__ == "__main__":

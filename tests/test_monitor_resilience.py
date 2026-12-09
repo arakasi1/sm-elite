@@ -1,0 +1,150 @@
+"""Slow websocket clients, poll and stats failures, voter routing, and directory refresh."""
+
+import asyncio
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
+
+from smelite import monitor
+from smelite.astdb import NodeDirectory
+from smelite.config import NodeConfig, Settings
+from smelite.monitor import Engine, Hub
+from smelite.stats import StatsCache
+
+
+class FakeSocket:
+    def __init__(self, stall=False):
+        self.stall = stall
+        self.sent = []
+
+    async def send_json(self, payload):
+        if self.stall:
+            await asyncio.sleep(60)
+        self.sent.append(payload)
+
+
+class HubTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stalled_client_is_aborted_and_others_still_get_updates(self):
+        hub = Hub()
+        slow, fast = FakeSocket(stall=True), FakeSocket()
+        transport = mock.Mock()
+        hub.add(slow, transport)
+        hub.add(fast)
+        hub.subscribe(slow, {"1998"})
+        hub.subscribe(fast, {"1998"})
+        with mock.patch.object(monitor, "SEND_TIMEOUT", 0.05):
+            await asyncio.wait_for(hub.publish({"type": "snapshot", "data": {}}, only="1998"), 1)
+        transport.abort.assert_called_once()
+        self.assertEqual(len(fast.sent), 1)
+        self.assertNotIn(slow, hub.clients)
+        self.assertNotIn(slow, hub.transports)
+
+    async def test_voter_with_its_own_id_reaches_the_watching_node(self):
+        hub = Hub()
+        socket = FakeSocket()
+        hub.add(socket)
+        hub.subscribe(socket, {"2000"})
+        await hub.publish_voter("2000", "2001", {"node": "2001", "voted": None, "clients": []})
+        self.assertEqual([(item["type"], item["node"]) for item in socket.sent], [("voter", "2001")])
+
+        late = FakeSocket()
+        hub.add(late)
+        hub.subscribe(late, {"2000"})
+        await hub.replay(late)
+        self.assertEqual([(item["type"], item["node"]) for item in late.sent], [("voter", "2001")])
+
+    async def test_poll_group_publishes_voters_under_the_node(self):
+        node = NodeConfig(node="2000", host="demo", port=0, user="demo", password="", voters=["2001"])
+        engine = Engine(Settings(demo=True, nodes=[node]), auth=None, directory=None)
+        socket = FakeSocket()
+        engine.hub.add(socket)
+        engine.hub.subscribe(socket, {"2000"})
+        await engine._poll_group(["2000"], {"2000"})
+        voters = [item for item in socket.sent if item["type"] == "voter"]
+        self.assertEqual([item["node"] for item in voters], ["2001"])
+
+
+class EngineFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_history_write_error_does_not_stop_the_poll(self):
+        history = mock.Mock()
+        history.add.side_effect = sqlite3.OperationalError("disk I/O error")
+        engine = Engine(Settings(demo=True), auth=None, directory=None, history=history)
+        heard = []
+
+        async def publish_heard(node, done, live):
+            heard.append((node, done, live))
+
+        engine.hub.publish_heard = publish_heard
+        snap = {"node": "1998", "online": True, "rx_keyed": True, "conns": []}
+        await engine._record(dict(snap, rx_keyed=True))
+        engine.keys.open[("1998", "local")].started -= 5
+        with self.assertLogs("smelite", "WARNING"):
+            await engine._record(dict(snap, rx_keyed=False))
+        self.assertEqual(heard[-1], ("1998", [], []))
+
+        history.prune.side_effect = sqlite3.OperationalError("disk I/O error")
+        with self.assertLogs("smelite", "WARNING"):
+            engine._prune()
+
+    async def test_unexpected_task_end_is_logged(self):
+        engine = Engine(Settings(demo=True), auth=None, directory=None)
+
+        async def broken():
+            raise RuntimeError("boom")
+
+        task = asyncio.create_task(broken(), name="poll")
+        await asyncio.gather(task, return_exceptions=True)
+        with self.assertLogs("smelite", "ERROR") as logged:
+            engine._task_done(task)
+        self.assertIn("poll", logged.output[0])
+
+    async def test_malformed_stats_payload_is_recorded_as_an_error(self):
+        for payload in ([], {"stats": "x"}, {"stats": {"data": {"totaltxtime": "12.5"}}}, {"stats": {"data": {"links": {"a": 1}}}}):
+            response = mock.MagicMock(status=200)
+            response.json = mock.AsyncMock(return_value=payload)
+            context = mock.MagicMock()
+            context.__aenter__ = mock.AsyncMock(return_value=response)
+            context.__aexit__ = mock.AsyncMock(return_value=False)
+            engine = SimpleNamespace(
+                settings=SimpleNamespace(demo=False),
+                http=SimpleNamespace(get=lambda url: context),
+                stats=StatsCache(),
+            )
+            activity = await Engine._fetch_stats(engine, "2000")
+            self.assertEqual(activity.error, "stats unparseable", payload)
+
+
+class DirectoryRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def refresh(self, body: bytes, existing: str):
+        async def handler(request):
+            return web.Response(body=body, content_type="text/plain", charset="utf-8")
+
+        app = web.Application()
+        app.router.add_get("/astdb.txt", handler)
+        async with TestServer(app) as server, ClientSession() as session:
+            with tempfile.TemporaryDirectory() as tmp:
+                public = Path(tmp) / "astdb.txt"
+                public.write_text(existing)
+                directory = NodeDirectory(public, Path(tmp) / "private.txt", str(server.make_url("/astdb.txt")), 15)
+                await directory.refresh(session)
+                return directory.rows, public.read_text()
+
+    async def test_empty_download_keeps_the_directory(self):
+        with self.assertLogs("smelite", "WARNING"):
+            rows, text = await self.refresh(b"", "2000|N0CALL|Hub|Here\n")
+        self.assertIn("2000", rows)
+        self.assertEqual(text, "2000|N0CALL|Hub|Here\n")
+
+    async def test_non_utf8_download_is_read(self):
+        rows, _text = await self.refresh("2001|N0CALL|Caf\xe9|Here\n".encode("latin-1"), "")
+        self.assertEqual(rows["2001"]["call"], "N0CALL")
+
+
+if __name__ == "__main__":
+    unittest.main()

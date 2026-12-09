@@ -115,6 +115,7 @@ class AdminTools:
         }
         self._demo_files.update({name: text.encode() for name, text in DEMO_TEXT.items()})
         self._demo_backups: dict[str, list[tuple[str, bytes]]] = {}
+        self.helper_paths: dict[str, Path] | None = None
 
     def _path(self, name: str) -> Path:
         if name in CONFIG_FILES:
@@ -122,6 +123,12 @@ class AdminTools:
         if name in SMELITE_FILES and self.smelite_dir is not None:
             return self.smelite_dir / name
         raise AdminError("that file is not editable here")
+
+    async def _require_helper_folder(self, name: str) -> None:
+        if name in CONFIG_FILES:
+            await self.require_folder("asterisk", self.config_dir, "[admin] config_dir")
+        else:
+            await self.require_folder("smelite", self.smelite_dir, "the SM-Elite config folder")
 
     def _bytes(self, name: str) -> bytes:
         path = self._path(name)
@@ -154,6 +161,7 @@ class AdminTools:
             raise AdminError("file is too large")
         if self.demo:
             return self._demo_replace(name, expected, data)
+        await self._require_helper_folder(name)
         backup = await self.run_helper(["write", name, expected], data)
         log.warning("admin: %s saved %s (backup %s)", actor, name, backup)
         return backup
@@ -196,6 +204,7 @@ class AdminTools:
         if self.demo:
             return self._demo_replace(name, expected, await self._backup_bytes(name, stamp))
         self._check_stamp(name, stamp)
+        await self._require_helper_folder(name)
         backup = await self.run_helper(["restore", name, stamp, expected])
         log.warning("admin: %s restored %s from %s (backup %s)", actor, name, stamp, backup)
         return backup
@@ -225,6 +234,7 @@ class AdminTools:
             raise AdminError("that file does not belong in the config folder")
         if self.demo:
             return "demo: not written"
+        await self.require_folder("smelite", self.smelite_dir, "the SM-Elite config folder")
         backup = await self.run_helper(["config-write", name], data)
         log.warning("admin: %s restored %s from a settings backup (backup %s)", actor, name, backup)
         return backup
@@ -244,12 +254,41 @@ class AdminTools:
         return await self.run_helper([action])
 
     async def check(self) -> bool:
+        """Whether the root helper answers; also learns the folders it writes."""
         if self.demo:
             return True
         try:
-            return await self.run_helper(["check"]) == "ok"
+            lines = (await self.run_helper(["check"])).splitlines()
         except AdminError:
             return False
+        if not lines or lines[0] != "ok":
+            return False
+        self.helper_paths = {
+            key: Path(value) for key, _, value in (line.partition("=") for line in lines[1:]) if key and value
+        }
+        return True
+
+    async def require_folder(self, key: str, folder: Path | None, setting: str) -> None:
+        """Refuse a helper write when the service is set to a folder the helper doesn't write."""
+        if self.demo or folder is None:
+            return
+        if self.helper_paths is None:
+            await self.check()
+        fixed = (self.helper_paths or {}).get(key)
+        if fixed is not None and Path(folder).resolve() != fixed.resolve():
+            raise AdminError(f"the root helper only writes {fixed}, but {setting} is {folder}; change it back to save here")
+
+    def path_problems(self, sounds_dir: Path | None = None) -> list[str]:
+        """Settings that point somewhere the helper doesn't write, after check()."""
+        wanted = [("asterisk", self.config_dir, "[admin] config_dir"), ("smelite", self.smelite_dir, "the SM-Elite config folder")]
+        if sounds_dir is not None:
+            wanted.append(("sounds", sounds_dir, "[sounds] directory"))
+        problems = []
+        for key, folder, setting in wanted:
+            fixed = (self.helper_paths or {}).get(key)
+            if folder is not None and fixed is not None and Path(folder).resolve() != fixed.resolve():
+                problems.append(f"{setting} is {folder}, but the root helper only writes {fixed}")
+        return problems
 
     async def run_helper(self, args: list[str], stdin: bytes | None = None) -> str:
         return (await self.run_helper_bytes(args, stdin)).decode(errors="replace").strip()

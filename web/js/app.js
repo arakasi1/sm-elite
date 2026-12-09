@@ -17,7 +17,12 @@ const state = {
   sortKey: "file",
   sortDir: 1,
   socket: null,
+  socketRetry: 0,
+  socketOpened: false,
 };
+
+const SOCKET_RETRY_MIN = 2000;
+const SOCKET_RETRY_MAX = 60000;
 
 const TX_LABEL = {
   local: "Transmit · local source",
@@ -170,8 +175,9 @@ function setLocalNode(id) {
 }
 
 function selectFavorite(item, { connect = false } = {}) {
-  if (item.only && operator()) setLocalNode(item.only);
-  chooseTarget(item.node, { connect });
+  const ready = !item.only || !operator() || setLocalNode(item.only);
+  chooseTarget(item.node, { connect: connect && ready });
+  if (connect && !ready) showResult("Not allowed", `Your account cannot control node ${item.only}.`);
 }
 
 function commandableNodes() {
@@ -508,9 +514,10 @@ function renderSnapshot(snap) {
       row.addEventListener("dblclick", () => {
         const peer = row.dataset.node;
         const local = card.dataset.node;
-        if (operator()) setLocalNode(local);
+        const ready = operator() && setLocalNode(local);
         chooseTarget(peer);
-        if (operator()) sendCommand("disconnect");
+        if (ready) sendCommand("disconnect");
+        else if (operator()) showResult("Not allowed", `Your account cannot control node ${local}.`);
       });
       body.append(row);
     }
@@ -741,8 +748,12 @@ function renderFavorites() {
       button.textContent = "Remove";
       button.addEventListener("click", async () => {
         if (!confirm(`Remove ${item.node} from favorites?`)) return;
-        await api("/api/favorites", { method: "DELETE", body: { file: state.favFile, node: item.node } });
-        await loadFavorites(state.favFile);
+        try {
+          await api("/api/favorites", { method: "DELETE", body: { file: state.favFile, node: item.node } });
+          await loadFavorites(state.favFile);
+        } catch (error) {
+          showResult("Favorites", error.message);
+        }
       });
       remove.append(button);
       row.append(remove);
@@ -848,7 +859,8 @@ function renderVoters() {
     }
     for (const client of payload.clients || []) {
       const name = document.createElement("div");
-      name.textContent = `${client.name} · ${client.rssi}`;
+      const flags = (client.flags || []).length ? ` (${client.flags.join(", ")})` : "";
+      name.textContent = `${client.name}${flags} · ${client.rssi}`;
       const bar = document.createElement("div");
       bar.className = `bar ${client.role || ""}`;
       const fill = document.createElement("span");
@@ -1361,7 +1373,15 @@ function connectSocket() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${proto}://${location.host}${BASE}/ws`);
   state.socket = socket;
-  socket.addEventListener("open", subscribe);
+  let opened = false;
+  socket.addEventListener("open", () => {
+    opened = true;
+    state.socketRetry = 0;
+    subscribe();
+    // Key-ups may have ended while the socket was down; replay only carries live ones.
+    if (state.socketOpened) loadHeard();
+    state.socketOpened = true;
+  });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.type === "snapshot") {
@@ -1376,9 +1396,24 @@ function connectSocket() {
       onHeard(message);
     }
   });
-  socket.addEventListener("close", () => {
-    if (state.socket === socket) setTimeout(connectSocket, 2000);
+  socket.addEventListener("close", async () => {
+    if (state.socket !== socket) return;
+    if (!opened && await socketNeedsLogin()) return;
+    const wait = Math.min(state.socketRetry * 2 || SOCKET_RETRY_MIN, SOCKET_RETRY_MAX);
+    state.socketRetry = wait;
+    setTimeout(connectSocket, wait * (0.75 + Math.random() * 0.5));
   });
+}
+
+// A refused handshake hides its status, so ask whether this page now needs a login.
+// Logging in reloads the page, which connects again.
+async function socketNeedsLogin() {
+  try {
+    const boot = await api("/api/bootstrap");
+    return boot.public === "none" && !boot.user;
+  } catch {
+    return false;
+  }
 }
 
 async function refreshHealth() {
@@ -1421,7 +1456,12 @@ function wireDialogs() {
     $("login-dialog").showModal();
   });
   $("logout-btn").addEventListener("click", async () => {
-    await api("/api/logout", { method: "POST", body: {} });
+    try {
+      await api("/api/logout", { method: "POST", body: {} });
+    } catch (error) {
+      showResult("Log out", error.message);
+      return;
+    }
     location.reload();
   });
   $("login-cancel").addEventListener("click", () => $("login-dialog").close());
@@ -1469,7 +1509,13 @@ function wireDialogs() {
       showResult("Settings", error.message);
     }
   });
-  $("users-btn").addEventListener("click", openUsers);
+  $("users-btn").addEventListener("click", async () => {
+    try {
+      await openUsers();
+    } catch (error) {
+      showResult("Users", error.message);
+    }
+  });
   $("users-close").addEventListener("click", () => $("users-dialog").close());
   $("users-cancel-edit").addEventListener("click", () => editUser(null));
   $("users-form").addEventListener("submit", async (event) => {
@@ -2418,10 +2464,12 @@ const actions_state = { items: [], more: false, keepDays: 0 };
 const ACTIONS_PAGE = 200;
 
 async function loadActions(older = false) {
-  const before = older && actions_state.items.length ? actions_state.items[actions_state.items.length - 1].at : null;
+  const last = older && actions_state.items.length ? actions_state.items[actions_state.items.length - 1] : null;
+  // The exact time and id of the last row, so rows at the same moment are neither repeated nor skipped.
+  const cursor = last ? `&before=${last.at}&before_id=${last.id}` : "";
   $("actions-count").textContent = "Loading…";
   try {
-    const data = await api(`/api/actions?limit=${ACTIONS_PAGE}${before ? `&before=${before}` : ""}`);
+    const data = await api(`/api/actions?limit=${ACTIONS_PAGE}${cursor}`);
     actions_state.items = older ? actions_state.items.concat(data.items) : data.items;
     actions_state.more = data.items.length === ACTIONS_PAGE;
     actions_state.keepDays = data.keep_days;
@@ -2557,8 +2605,11 @@ async function openAdmin() {
     return;
   }
   const helper = $("admin-helper");
-  helper.hidden = info.helper_ok;
-  helper.textContent = "The root helper is not installed, so saving files, reboot, and shutdown will fail. See deploy/smelite-admin.";
+  const problems = info.path_problems || [];
+  helper.hidden = info.helper_ok && !problems.length;
+  helper.textContent = info.helper_ok
+    ? `Saving here is turned off: ${problems.join("; ")}.`
+    : "The root helper is not installed, so saving files, reboot, and shutdown will fail. See deploy/smelite-admin.";
   const nodes = $("admin-node");
   nodes.replaceChildren(...info.nodes.map((id) => new Option(id, id, false, id === state.local)));
   const files = $("admin-file");

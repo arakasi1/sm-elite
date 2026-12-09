@@ -9,4 +9,5 @@ Operators open **Schedule** in the control bar to add an action: pick the node, 
 - Pause keeps an action without running it, and Run now runs it once straight away.
 - A one-time action pauses itself after it runs. Edit it to give it a new date.
 - An action whose time passes while SM-Elite is stopped is skipped; it runs again at its next time.
+- When daylight saving time starts, actions set in the skipped hour run as the clocks jump forward; when it ends, actions in the repeated hour run once.
 - Every run is in the [action log](action-log.md), with its result.

@@ -2,7 +2,7 @@
 """Root helper for SM-Elite admin tools. Install as root:root 0755 and allow
 only this path in sudoers. It accepts a fixed set of actions and file names.
 
-    smelite-admin check
+    smelite-admin check                 (prints ok, then the fixed folders it writes as key=path lines)
     smelite-admin write <name> <sha256-of-current-file>   (new text on stdin)
     smelite-admin reboot
     smelite-admin poweroff
@@ -17,6 +17,8 @@ only this path in sudoers. It accepts a fixed set of actions and file names.
     smelite-admin restart-dashboard     (restart sm-elite.service in 3 seconds)
 """
 
+import contextlib
+import fcntl
 import grp
 import hashlib
 import os
@@ -28,20 +30,25 @@ import tempfile
 import time
 from pathlib import Path
 
-FILES = {
-    "rpt.conf": Path("/etc/asterisk/rpt.conf"),
-    "iax.conf": Path("/etc/asterisk/iax.conf"),
-    "extensions.conf": Path("/etc/asterisk/extensions.conf"),
-    "asdb.txt": Path("/etc/sm-elite/asdb.txt"),
-    "node_info.ini": Path("/etc/sm-elite/node_info.ini"),
-}
+# Fixed on purpose: smelite.ini can itself be rewritten through config-write.
+ASTERISK_DIR = Path("/etc/asterisk")
 SMELITE_DIR = Path("/etc/sm-elite")
+SOUNDS_DIR = Path("/usr/local/share/asterisk/sounds")
+FILES = {
+    "rpt.conf": ASTERISK_DIR / "rpt.conf",
+    "iax.conf": ASTERISK_DIR / "iax.conf",
+    "extensions.conf": ASTERISK_DIR / "extensions.conf",
+    "asdb.txt": SMELITE_DIR / "asdb.txt",
+    "node_info.ini": SMELITE_DIR / "node_info.ini",
+}
 SERVICE_USER = "smelite"
 CONFIG_NAME = re.compile(r"(smelite|nodes|commands|dvswitch|node_info|favorites[A-Za-z0-9_-]{0,40})\.ini|asdb\.txt")
 BACKUPS = Path("/var/backups/smelite")
 KEEP_BACKUPS = 20
 MAX_BYTES = 1024 * 1024
-ANNOUNCEMENTS = Path("/usr/local/share/asterisk/sounds/announcements")
+# In /run, not the world-writable /run/lock, so no other account can hold it.
+LOCK_FILE = Path("/run/smelite-admin.lock")
+ANNOUNCEMENTS = SOUNDS_DIR / "announcements"
 SOUND_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 MAX_SOUND_BYTES = 8000 * 600
 STAMP = re.compile(r"\d{8}-\d{6}(\.\d{3})?")
@@ -51,6 +58,24 @@ BRIDGE_UNIT = re.compile(r"(mmdvm|analog)_bridge\d*\.service")
 def fail(message: str, code: int = 1) -> None:
     print(message, file=sys.stderr)
     sys.exit(code)
+
+
+@contextlib.contextmanager
+def locked():
+    """Serialize edits, so two saves can't both pass the sha256 check."""
+    fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def check() -> None:
+    print("ok")
+    print(f"asterisk={ASTERISK_DIR}")
+    print(f"smelite={SMELITE_DIR}")
+    print(f"sounds={SOUNDS_DIR}")
 
 
 def write(name: str, expected: str) -> None:
@@ -99,10 +124,17 @@ def replace(name: str, expected: str, data: bytes) -> None:
     if target is None:
         fail("unknown file")
     check_text(data)
-    current = target.read_bytes() if target.is_file() else b""
-    if hashlib.sha256(current).hexdigest() != expected:
-        fail("the file changed since it was loaded; reload it and try again", 3)
-    install(target, name, data, (-1, -1, 0o644))
+    with locked():
+        refuse_link(target)
+        current = target.read_bytes() if target.is_file() else b""
+        if hashlib.sha256(current).hexdigest() != expected:
+            fail("the file changed since it was loaded; reload it and try again", 3)
+        install(target, name, data, (-1, -1, 0o644))
+
+
+def refuse_link(target: Path) -> None:
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        fail(f"{target} is not a regular file; edit it by hand")
 
 
 def config_write(name: str) -> None:
@@ -121,7 +153,8 @@ def config_write(name: str) -> None:
         owner = (-1, -1, 0o644)
     else:
         owner = (-1, gid, 0o640)
-    install(target, name, data, owner)
+    with locked():
+        install(target, name, data, owner)
 
 
 def install(target: Path, name: str, data: bytes, new_owner: tuple[int, int, int]) -> None:
@@ -129,6 +162,7 @@ def install(target: Path, name: str, data: bytes, new_owner: tuple[int, int, int
 
     new_owner is (uid, gid, mode) for a new file; -1 leaves that id as root, which creates it.
     """
+    refuse_link(target)
     exists = target.is_file()
     current = target.read_bytes() if exists else b""
     backup = "none (new file)"
@@ -148,11 +182,11 @@ def install(target: Path, name: str, data: bytes, new_owner: tuple[int, int, int
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
+            uid, gid, mode = (info.st_uid, info.st_gid, info.st_mode & 0o7777) if info is not None else new_owner
+            if (uid, gid) != (os.geteuid(), os.getegid()) and (uid, gid) != (-1, -1):
+                os.fchown(handle.fileno(), uid, gid)
+            os.fchmod(handle.fileno(), mode)
             os.fsync(handle.fileno())
-        uid, gid, mode = (info.st_uid, info.st_gid, info.st_mode & 0o7777) if info is not None else new_owner
-        if (uid, gid) != (os.geteuid(), os.getegid()) and (uid, gid) != (-1, -1):
-            os.chown(temp, uid, gid)
-        os.chmod(temp, mode)
         os.replace(temp, target)
     except BaseException:
         if os.path.exists(temp):
@@ -173,7 +207,7 @@ def sound_save(name: str) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.chmod(temp, 0o644)
+            os.fchmod(handle.fileno(), 0o644)
         os.replace(temp, target)
     except BaseException:
         if os.path.exists(temp):
@@ -251,7 +285,7 @@ def main(argv: list[str]) -> None:
     if os.geteuid() != 0:
         fail("must run as root")
     if argv == ["check"]:
-        print("ok")
+        check()
     elif len(argv) == 3 and argv[0] == "write":
         write(argv[1], argv[2])
     elif argv in (["reboot"], ["poweroff"]):

@@ -171,10 +171,17 @@ class FailureTrackingTests(unittest.TestCase):
 class WebHardeningTests(AioHTTPTestCase):
     async def get_application(self):
         settings = SimpleNamespace(public="read", monitored_ids=lambda: ["1998"], commands=[])
+        self.subscribed = []
         self.engine = SimpleNamespace(
             settings=settings,
             auth=SimpleNamespace(user_for_token=lambda token: None),
-            hub=SimpleNamespace(add=lambda ws: None, remove=lambda ws: None, snapshots={}),
+            hub=SimpleNamespace(
+                add=lambda ws, transport=None: None,
+                remove=lambda ws: None,
+                snapshots={},
+                subscribe=lambda ws, nodes: self.subscribed.append(nodes),
+                replay=mock.AsyncMock(),
+            ),
             run_command=mock.AsyncMock(return_value="OK"),
             record=lambda *args, **kwargs: None,
         )
@@ -220,6 +227,46 @@ class WebHardeningTests(AioHTTPTestCase):
         response = await self.client.post("/op/command", json={**body, "node": "1998"})
         self.assertEqual(response.status, 200)
         self.engine.run_command.assert_awaited_once()
+
+    async def test_custom_action_in_any_case_needs_a_listed_template(self):
+        for action in ("CUSTOM", " Custom "):
+            body = {"node": "1998", "action": action, "template": "rpt cmd @ ilink 6"}
+            response = await self.client.post("/op/command", json=body)
+            self.assertEqual(response.status, 403)
+        self.engine.run_command.assert_not_awaited()
+
+    async def test_websocket_skips_malformed_messages(self):
+        host = f"{self.server.host}:{self.server.port}"
+        socket = await self.client.ws_connect("/ws", headers={"Origin": f"http://{host}"})
+        for payload in ([1, 2], "subscribe", 7, None):
+            await socket.send_json(payload)
+        await socket.send_json({"action": "subscribe", "nodes": {"1998": True}})
+        await socket.send_json({"action": "subscribe", "nodes": "1998"})
+        await socket.send_json({"action": "subscribe", "nodes": ["1998", "42"]})
+        await socket.send_json({"action": "ping"})
+        self.assertEqual(await socket.receive_json(timeout=2), {"type": "pong"})
+        await socket.close()
+        self.assertEqual(self.subscribed, [set(), set(), {"1998"}])
+
+
+class ForwardedForTests(AioHTTPTestCase):
+    async def get_application(self):
+        from smelite.server import forwarded
+
+        app = web.Application(middlewares=[forwarded])
+        app["engine"] = SimpleNamespace(settings=SimpleNamespace(trusted_proxies={"127.0.0.1"}))
+
+        async def peer(request):
+            return web.Response(text=request.remote)
+
+        app.router.add_get("/", peer)
+        return app
+
+    async def test_last_hop_of_repeated_headers_is_used(self):
+        response = await self.client.get(
+            "/", headers=[("X-Forwarded-For", "198.51.100.1"), ("X-Forwarded-For", "203.0.113.5, 192.0.2.7")],
+        )
+        self.assertEqual(await response.text(), "192.0.2.7")
 
 
 
@@ -269,6 +316,7 @@ class ParallelLoginTests(AioHTTPTestCase):
                 verify_async=slow_wrong,
                 get_user=lambda name: None,
                 set_password=lambda *args, **kwargs: None,
+                create_session=lambda user: "token",
             ),
             record=lambda *args, **kwargs: None,
         )
@@ -304,6 +352,13 @@ class ParallelLoginTests(AioHTTPTestCase):
         response = await self.client.post("/password", json={"current": "right", "password": "x" * 8})
         self.assertEqual(response.status, 200)
         self.assertEqual(self.engine.login_failures.get("127.0.0.1"), [])
+
+    async def test_login_does_not_wipe_earlier_failures(self):
+        for _ in range(3):
+            await self.client.post("/login", json={"username": "op", "password": "guess"})
+        response = await self.client.post("/login", json={"username": "op", "password": "right"})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.engine.login_failures["127.0.0.1"]), 3)
 
 
 class HelperStopTests(unittest.IsolatedAsyncioTestCase):
@@ -374,6 +429,11 @@ class LongLineTailTests(unittest.TestCase):
             self.assertEqual(tail_lines(path, 5, block=64).count("\n"), 2)
 
 
+def confirm_request(verify, failures=None):
+    engine = SimpleNamespace(auth=SimpleNamespace(verify_async=verify), login_failures=failures or {})
+    return SimpleNamespace(app={"engine": engine}, remote="192.0.2.9")
+
+
 class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
     async def test_demoted_during_the_check_is_refused(self):
         from smelite.server import _confirm_password
@@ -381,9 +441,8 @@ class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
         async def demoted(name, password):
             return User(name, "operator", None)
 
-        request = SimpleNamespace(app={"engine": SimpleNamespace(auth=SimpleNamespace(verify_async=demoted))})
         with self.assertRaises(web.HTTPForbidden) as caught:
-            await _confirm_password(request, User("admin", "admin", None), {"password": "right"})
+            await _confirm_password(confirm_request(demoted), User("admin", "admin", None), {"password": "right"})
         self.assertIn("admin required", caught.exception.text)
 
     async def test_still_admin_is_confirmed(self):
@@ -392,17 +451,36 @@ class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
         async def still_admin(name, password):
             return User(name, "admin", None)
 
-        request = SimpleNamespace(app={"engine": SimpleNamespace(auth=SimpleNamespace(verify_async=still_admin))})
+        request = confirm_request(still_admin, {"192.0.2.9": [time.time() - 5]})
         await _confirm_password(request, User("admin", "admin", None), {"password": "right"})
+        self.assertEqual(len(request.app["engine"].login_failures["192.0.2.9"]), 1)
+
+    async def test_wrong_passwords_are_limited(self):
+        from smelite.server import FAILURE_LIMIT, _confirm_password
+
+        verify = mock.AsyncMock(return_value=None)
+        request = confirm_request(verify)
+        for _ in range(FAILURE_LIMIT):
+            with self.assertRaises(web.HTTPForbidden):
+                await _confirm_password(request, User("admin", "admin", None), {"password": "guess"})
+        with self.assertRaises(web.HTTPTooManyRequests):
+            await _confirm_password(request, User("admin", "admin", None), {"password": "guess"})
+        self.assertEqual(verify.await_count, FAILURE_LIMIT)
 
 
 class PollGroupCancelTests(unittest.IsolatedAsyncioTestCase):
-    async def test_failing_host_cancels_the_others(self):
+    async def test_failing_host_cancels_the_others_and_polling_goes_on(self):
+        from smelite import monitor
         from smelite.monitor import Engine
 
         cancelled = asyncio.Event()
+        calls = {"1": 0, "2": 0}
 
         async def poll_group(group, watched):
+            calls[group[0]] += 1
+            if calls[group[0]] > 1:
+                engine.stop.set()
+                return
             if group == ["1"]:
                 await asyncio.sleep(0.01)
                 raise RuntimeError("history store failed")
@@ -421,9 +499,11 @@ class PollGroupCancelTests(unittest.IsolatedAsyncioTestCase):
             _poll_group=poll_group,
             _prune=lambda: None,
         )
-        with self.assertRaises(BaseExceptionGroup):
-            await asyncio.wait_for(Engine._poll_loop(engine), 2)
+        with mock.patch.object(monitor, "LOOP_RETRY", 0), self.assertLogs("smelite", "ERROR") as logged:
+            await asyncio.wait_for(Engine._poll_loop(engine), 3)
         self.assertTrue(cancelled.is_set())
+        self.assertEqual(calls, {"1": 2, "2": 2})
+        self.assertIn("poll: cycle failed", logged.output[0])
 
 
 if __name__ == "__main__":

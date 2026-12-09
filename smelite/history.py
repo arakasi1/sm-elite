@@ -18,6 +18,7 @@ LOCAL = "local"
 LOCAL_DESC = "Local radio"
 MIN_SECONDS = 0.5
 MAX_TIMER = 3600
+OFFLINE_GRACE = 30.0
 
 
 @dataclass
@@ -57,24 +58,34 @@ class KeyTracker:
 
     def __init__(self) -> None:
         self.open: dict[tuple[str, str], Keyup] = {}
+        self.offline_since: dict[str, float] = {}
 
     def live(self, node: str) -> list[Keyup]:
         return [keyup for (owner, _source), keyup in self.open.items() if owner == node]
 
     def observe(self, snapshot: dict[str, Any], now: float | None = None) -> tuple[list[Keyup], bool]:
-        """Return key-ups that just ended, and whether the live set changed."""
+        """Return key-ups that just ended, and whether the live set changed.
+
+        A failed poll says nothing about keying, so open key-ups are left alone
+        until the node has been offline for OFFLINE_GRACE seconds.
+        """
         now = time.time() if now is None else now
         node = str(snapshot["node"])
+        if not snapshot.get("online"):
+            since = self.offline_since.setdefault(node, now)
+            if now - since < OFFLINE_GRACE:
+                return [], False
+            return self._close_offline(node)
+        self.offline_since.pop(node, None)
         conns = {str(conn.get("node")): conn for conn in snapshot.get("conns") or []}
         keyed: dict[str, tuple[str, float]] = {}
-        if snapshot.get("online"):
-            if snapshot.get("rx_keyed"):
-                keyed[LOCAL] = (LOCAL_DESC, now)
-            for source, conn in conns.items():
-                if not conn.get("ptt"):
-                    continue
-                since = _timer(conn.get("since_key"))
-                keyed[source] = (conn.get("desc") or "", now - since if since is not None else now)
+        if snapshot.get("rx_keyed"):
+            keyed[LOCAL] = (LOCAL_DESC, now)
+        for source, conn in conns.items():
+            if not conn.get("ptt"):
+                continue
+            since = _timer(conn.get("since_key"))
+            keyed[source] = (conn.get("desc") or "", now - since if since is not None else now)
 
         finished: list[Keyup] = []
         changed = False
@@ -95,6 +106,20 @@ class KeyTracker:
                 continue
             self.open[(node, source)] = Keyup(node=node, source=source, desc=desc, started=min(start, now), seen=now)
             changed = True
+        return finished, changed
+
+    def _close_offline(self, node: str) -> tuple[list[Keyup], bool]:
+        """End a lost node's key-ups at the last poll that still saw them keyed."""
+        finished: list[Keyup] = []
+        changed = False
+        for key, keyup in list(self.open.items()):
+            if key[0] != node:
+                continue
+            keyup.ended = max(keyup.started, keyup.seen)
+            del self.open[key]
+            changed = True
+            if keyup.ended - keyup.started >= MIN_SECONDS:
+                finished.append(keyup)
         return finished, changed
 
 

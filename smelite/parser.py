@@ -27,6 +27,9 @@ MODE_NAMES = {
 
 _CONN_PREFIX = "Conn:"
 
+# Appended to a VoterStatus client name by chan_voter.c, in this order.
+VOTER_FLAGS = ("Mix", "Master", "ActiveMaster", "Inactive")
+
 
 def plain_text(value: str) -> str:
     """Drop markup that node-status scripts sometimes store in channel variables."""
@@ -215,19 +218,38 @@ def parse_sawstat(raw: str) -> dict[str, dict[str, Any]]:
     return found
 
 
+def voter_role(name: str, flags: list[str], voted: str | None) -> str:
+    if voted and name == voted:
+        return "voted"
+    if "Mix" in flags:
+        return "mix"
+    if "Inactive" in flags:
+        return "inactive"
+    return "normal"
+
+
+def _voter_client(rest: str) -> tuple[str, list[str]]:
+    words = rest.split()
+    flags: list[str] = []
+    while len(words) > 1 and words[-1] in VOTER_FLAGS:
+        flags.insert(0, words.pop())
+    return " ".join(words), flags
+
+
 def parse_voter(raw: str) -> dict[str, Any]:
     """VoterStatus as data, not HTML.
 
     RSSI 255 is full quieting. Other values use the same bar scale operators
-    already know: ``rssi * 0.35 + 10``.
+    already know: ``rssi * 0.35 + 10``. chan_voter appends role flags to the
+    ``Client:`` name, while ``Voted:`` carries the bare name.
     """
     voted: str | None = None
     clients: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     for line in ami_lines(raw):
         if line.startswith("Client"):
-            name = line.split(None, 1)[1].strip() if " " in line else ""
-            current = {"name": name, "rssi": 0}
+            name, flags = _voter_client(line.split(None, 1)[1] if " " in line else "")
+            current = {"name": name, "flags": flags, "rssi": 0}
             clients.append(current)
         elif line.startswith("RSSI") and current is not None:
             rssi = _int_or_none(line.split(":", 1)[1].strip()) or 0
@@ -237,18 +259,8 @@ def parse_voter(raw: str) -> dict[str, Any]:
     for client in clients:
         rssi = int(client["rssi"])
         percent = 100 if rssi == 255 else max(0, min(100, int(rssi * 0.35 + 10)))
-        name = str(client["name"])
-        lowered = name.lower()
-        if voted and name == voted:
-            role = "voted"
-        elif "mix" in lowered:
-            role = "mix"
-        elif "inactive" in lowered:
-            role = "inactive"
-        else:
-            role = "normal"
         client["percent"] = percent
-        client["role"] = role
+        client["role"] = voter_role(str(client["name"]), client["flags"], voted)
     return {"voted": voted, "clients": clients}
 
 
