@@ -1,3 +1,27 @@
+sm-elite (0.2.22) unstable; urgency=medium
+
+  * Favorites stats: pace per-node AllStar stats at the documented 30/minute
+    budget with a 2.2 s default gap, HTTPS, Retry-After backoff, and monotonic
+    stale-first ordering; demo mode yields again so the page can start.
+  * Security: normalize custom command actions for the allowlist; successful
+    login no longer clears other failed attempts for the IP; throttle admin
+    password re-checks; redact credential-bearing DVSwitch targets.
+  * Availability: websocket sends time out and fan out so one stalled client
+    cannot freeze polling; poll, stats, and directory loops survive bad data
+    or disk errors; empty or non-UTF-8 astdb downloads no longer wipe or crash.
+  * Last heard: a brief AMI outage no longer splits a key-up into two rows;
+    reconnect reloads history without dropping live websocket updates.
+  * Voters: publish under the owning node when the voter id differs; highlight
+    Master/ActiveMaster receivers.
+  * Schedule: DST fall-back and spring-forward no longer double-run or skip
+    jobs; users_update is atomic and keeps node limits when nodes is omitted.
+  * Admin helper: fchown/fchmod on open fds, flock, refuse symlinks, report
+    fixed folders, purge /var/backups/smelite, and create secret files privately.
+  * Frontend: action-log paging uses at+id, websocket reconnect backs off, and
+    double-click/favorite connect only runs when Local can switch.
+
+ -- Jory A. Pratt <geekypenguin@gmail.com>  Wed, 09 Dec 2026 07:13:00 -0600
+
 sm-elite (0.2.21) unstable; urgency=medium
 
   * Node status: stop building a shell script from node_info.ini NODE values;
