@@ -1,3 +1,17 @@
+sm-elite (0.2.23) unstable; urgency=medium
+
+  * Security: sandbox the dashboard unit (ProtectSystem, RuntimeDirectory TTS,
+    helper ReadWritePaths); refuse TTS symlink chmod that could expose session
+    DBs; pin Skywarn fetches to validated IPs with Host/SNI, no proxy/.netrc,
+    and multi-address fallback; drop shell=True from node-status helpers.
+  * Availability: directory refresh backs off on download failures without
+    wiping the last good public rows; schedule advances per successful minute
+    and keeps looping after transient store errors.
+  * Packaging: create backups and sounds bind mounts in postinst; document
+    ProtectHome and ASL-after-install restart for Admin writes.
+
+ -- Jory A. Pratt <geekypenguin@gmail.com>  Wed, 09 Dec 2026 15:35:49 -0600
+
 sm-elite (0.2.22) unstable; urgency=medium
 
   * Favorites stats: pace per-node AllStar stats at the documented 30/minute

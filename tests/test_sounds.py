@@ -17,7 +17,7 @@ from smelite.auth import AuthStore
 from smelite.config import Settings
 from smelite.monitor import Engine
 from smelite.server import sounds_upload
-from smelite.sounds import SoundError, Sounds, clean_text
+from smelite.sounds import SoundError, Sounds, clean_text, ensure_tts_dir, tts_dir
 from test_admin import load_helper
 
 FAKE_PIPER = """#!/bin/sh
@@ -67,10 +67,14 @@ class SoundsTests(unittest.TestCase):
             return "ok"
 
         self.sounds = Sounds(settings, helper)
-        self.temp_patch = mock.patch.object(sounds, "TEMP_DIR", root / "tts")
+        self.tts = root / "tts"
+        self.temp_patch = mock.patch.object(sounds, "TEMP_DIR", self.tts)
         self.temp_patch.start()
+        self.env_patch = mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": ""}, clear=False)
+        self.env_patch.start()
 
     def tearDown(self):
+        self.env_patch.stop()
         self.temp_patch.stop()
         self.tmp.cleanup()
 
@@ -108,6 +112,49 @@ class SoundsTests(unittest.TestCase):
         self.assertEqual(os.stat(base + ".ul").st_mode & 0o777, 0o644)
         with self.assertRaises(SoundError):
             asyncio.run(self.sounds.speak("hi", "orphan"))
+
+    def test_tts_dir_prefers_runtime_directory(self):
+        runtime = Path(self.tmp.name) / "run"
+        runtime.mkdir()
+        with mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": str(runtime)}):
+            self.assertEqual(tts_dir(), runtime)
+        with mock.patch.dict(
+            os.environ,
+            {"RUNTIME_DIRECTORY": f"{runtime}:/run/smelite/other"},
+        ):
+            self.assertEqual(tts_dir(), runtime)
+
+    def test_ensure_tts_dir_refuses_symlinks_and_foreign_owners(self):
+        secret = Path(self.tmp.name) / "secret"
+        secret.mkdir()
+        os.chmod(secret, 0o750)
+        before = secret.stat().st_mode & 0o777
+        link = Path(self.tmp.name) / "tts-link"
+        link.symlink_to(secret)
+        with self.assertRaisesRegex(SoundError, "symlink"):
+            ensure_tts_dir(link)
+        self.assertEqual(secret.stat().st_mode & 0o777, before)
+
+        owned = Path(self.tmp.name) / "owned-tts"
+        self.assertEqual(ensure_tts_dir(owned), owned)
+        self.assertTrue(owned.is_dir())
+        self.assertFalse(owned.is_symlink())
+        self.assertEqual(owned.stat().st_mode & 0o777, 0o755)
+
+    def test_ensure_tts_dir_chmod_survives_umask(self):
+        folder = Path(self.tmp.name) / "umask-tts"
+        old = os.umask(0o077)
+        try:
+            self.assertEqual(ensure_tts_dir(folder), folder)
+        finally:
+            os.umask(old)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+
+        foreign = Path(self.tmp.name) / "foreign-tts"
+        foreign.mkdir()
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+            with self.assertRaisesRegex(SoundError, "not owned"):
+                ensure_tts_dir(foreign)
 
     def test_save_sends_audio_to_helper(self):
         entry = asyncio.run(self.sounds.save("net-tonight", "Net tonight", "en_US-amy-low"))

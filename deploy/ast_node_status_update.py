@@ -7,41 +7,245 @@ the asterisk user. Settings: /etc/sm-elite/node_info.ini (override with
 SMELITE_NODE_INFO).
 """
 
+import ipaddress
 import os
+import socket
 import subprocess
 import re
 import time
 import configparser
 import requests
 import json
+from urllib.parse import urlsplit, urlunsplit
 
 # Asterisk/app_rpt does not persist ALERT when it exceeds ~500 chars. Cap as large as practical.
 ALERT_MAX_LEN = 500
+# Hostnames that are classic cloud-metadata SSRF targets when API_URL is mis-set.
+_BLOCKED_API_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "instance-data",
+})
 
-def run_command(command):
+
+def run_command(argv):
+    """Run a fixed argv list (no shell)."""
     try:
-        process = subprocess.run(command, shell=True, capture_output=True, text=True, check=True)
+        process = subprocess.run(argv, capture_output=True, text=True, check=True)
         return process.stdout.strip()
     except subprocess.CalledProcessError as e:
-        print(f"Error running command '{command}': {e}")
+        print(f"Error running command '{' '.join(argv)}': {e}")
         return None
     except FileNotFoundError:
-        print(f"Command not found: {command}")
+        print(f"Command not found: {argv[0]}")
         return None
 
 def get_uptime():
-    uptime_output = run_command("uptime -p")
+    uptime_output = run_command(["uptime", "-p"])
     if uptime_output:
         return f"Up {uptime_output.replace('up ', '')}"
     return None
 
 def get_cpu_load():
-    uptime_output = run_command("uptime")
+    uptime_output = run_command(["uptime"])
     if uptime_output:
         load_match = re.search(r"load average: (.+)", uptime_output)
         if load_match:
             return f'"Load Average: {load_match.group(1)}"'
     return None
+
+
+# AWS IMDS: IPv6 unique-local, plus IPv4-mapped forms some Pythons do not treat as link-local.
+_BLOCKED_API_IPS = frozenset({
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+    ipaddress.ip_address("::ffff:169.254.169.254"),
+    ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud IMDS
+})
+
+
+def _ascii_host(host: str) -> str | None:
+    """IDNA-encode a DNS name for lookup, Host, and SNI."""
+    try:
+        return host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return None
+
+
+def _resolved_ips(host):
+    """Addresses for ``host``, or None when DNS fails."""
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError):
+        return None
+    found = []
+    for info in infos:
+        try:
+            found.append(ipaddress.ip_address(info[4][0]))
+        except (ValueError, IndexError, TypeError):
+            continue
+    return found
+
+
+def _unsafe_ip(ip):
+    if ip.is_link_local or ip.is_unspecified or ip in _BLOCKED_API_IPS:
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped is not None and _unsafe_ip(mapped)
+
+
+def _format_netloc(ip, port):
+    host = f"[{ip}]" if ip.version == 6 else str(ip)
+    return host if port is None else f"{host}:{port}"
+
+
+def _host_ssl_adapter(server_hostname):
+    """HTTPS adapter that connects to a literal IP but verifies/SNI as ``server_hostname``."""
+    from requests.adapters import HTTPAdapter
+
+    class HostSSLAdapter(HTTPAdapter):
+        def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+            pool_kwargs["assert_hostname"] = server_hostname
+            pool_kwargs["server_hostname"] = server_hostname
+            return super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+        def proxy_manager_for(self, proxy, **proxy_kwargs):
+            # Same SNI/hostname settings if a proxy pool is ever used.
+            proxy_kwargs["assert_hostname"] = server_hostname
+            proxy_kwargs["server_hostname"] = server_hostname
+            return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+    return HostSSLAdapter()
+
+
+def _pin_url(parsed, ip, port):
+    # urlsplit keeps ``;params`` inside path so appending a suffix does not move them.
+    return urlunsplit(parsed._replace(netloc=_format_netloc(ip, port))).rstrip("/")
+
+
+def _ordered_safe_ips(resolved):
+    """Deduplicate validated addresses, IPv4 first, without another DNS lookup."""
+    v4 = [addr for addr in resolved if addr.version == 4]
+    v6 = [addr for addr in resolved if addr.version == 6]
+    return list(dict.fromkeys(v4 + v6))
+
+
+def skywarn_api_target(api_url):
+    """Return ``(urls, headers)`` pinned to validated IPs, or None if unsafe.
+
+    Each URL uses a literal address so a later DNS rebind cannot send the GET to
+    link-local or cloud metadata. ``Host`` (and HTTPS SNI) keep the name.
+    When DNS returns several safe addresses, all of them are kept so the GET can
+    fall back without resolving the hostname again.
+    """
+    raw = str(api_url or "").strip().rstrip("/")
+    if not raw:
+        return None
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    try:
+        host = (parsed.hostname or "").lower()
+    except (ValueError, UnicodeError):
+        return None
+    if not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    # Request path uses its own query; drop any configured query/fragment so they
+    # are never sent or logged.
+    parsed = parsed._replace(query="", fragment="")
+    headers = {}
+    try:
+        ip = ipaddress.ip_address(host.rstrip("."))
+    except ValueError:
+        ip = None
+    if host.rstrip(".") == "localhost":
+        # Keep Host/SNI as localhost so HTTPS certs for that name still verify.
+        headers["Host"] = "localhost" if port is None else f"localhost:{port}"
+        loopbacks = (ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1"))
+        if any(_unsafe_ip(addr) for addr in loopbacks):
+            return None
+        return [_pin_url(parsed, addr, port) for addr in loopbacks], headers
+    if ip is None:
+        # Keep a trailing dot for absolute DNS lookup; strip only for Host/SNI/policy.
+        ascii_lookup = _ascii_host(host)
+        if not ascii_lookup:
+            return None
+        ascii_host = ascii_lookup.rstrip(".")
+        if not ascii_host or ascii_host in _BLOCKED_API_HOSTS:
+            return None
+        resolved = _resolved_ips(ascii_lookup)
+        if not resolved or any(_unsafe_ip(addr) for addr in resolved):
+            return None
+        ordered = _ordered_safe_ips(resolved)
+        if not ordered:
+            return None
+        headers["Host"] = ascii_host if port is None else f"{ascii_host}:{port}"
+        return [_pin_url(parsed, addr, port) for addr in ordered], headers
+    if host.rstrip(".") in _BLOCKED_API_HOSTS or _unsafe_ip(ip):
+        return None
+    return [_pin_url(parsed, ip, port)], headers
+
+
+def skywarn_api_base(api_url):
+    """Return the first cleaned base URL pinned to a safe IP, or None when unsafe."""
+    target = skywarn_api_target(api_url)
+    return None if target is None else target[0][0]
+
+
+def _ca_bundle_verify():
+    """CA path from the env Requests would use, without re-enabling proxies."""
+    for key in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        path = (os.environ.get(key) or "").strip()
+        if path:
+            return path
+    return True
+
+
+def skywarn_get(base_urls, headers, suffix, timeout=5):
+    """GET ``base_url + suffix`` for each IP-pinned base until one connects.
+
+    Environment HTTP(S)_PROXY is ignored on purpose so a proxy cannot undo
+    address pinning or skip the Host/SNI adapter; proxy-only Skywarn routes are
+    not supported. ``REQUESTS_CA_BUNDLE`` / ``CURL_CA_BUNDLE`` are still honored
+    via an explicit verify path.
+    """
+    if isinstance(base_urls, str):
+        base_urls = [base_urls]
+    verify = _ca_bundle_verify()
+    last_error = None
+    for base_url in base_urls:
+        parsed = urlsplit(base_url)
+        path, _, query = suffix.partition("?")
+        status_url = urlunsplit(parsed._replace(path=parsed.path.rstrip("/") + path, query=query))
+        session = requests.Session()
+        session.trust_env = False
+        try:
+            if parsed.scheme == "https" and headers.get("Host"):
+                session.mount("https://", _host_ssl_adapter(headers["Host"].rsplit(":", 1)[0]))
+            return session.get(
+                status_url,
+                headers=headers,
+                timeout=timeout,
+                allow_redirects=False,
+                proxies={"http": None, "https": None},
+                verify=verify,
+            )
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as err:
+            last_error = err
+        finally:
+            session.close()
+    if last_error is not None:
+        raise last_error
+    raise requests.exceptions.ConnectionError("no Skywarn API addresses to try")
 
 def _read_cpu_temp_celsius():
     """Read CPU/SoC temperature in Celsius from hwmon or thermal zone."""
@@ -337,7 +541,7 @@ def get_weather(wx_code, wx_location, use_gps=False):
     return '" "'
 
 def get_disk_usage():
-    disk_usage_output = run_command("df -h /")
+    disk_usage_output = run_command(["df", "-h", "/"])
     if disk_usage_output:
         lines = disk_usage_output.strip().split('\n')
         if len(lines) > 1:
@@ -464,30 +668,26 @@ def get_alerts_from_api(api_url, master_enable, nodes=None):
         _debug_log("MASTER_ENABLE != yes | returning disabled for all")
         return {n: fallback for n in node_list} if node_list else {"": fallback}
 
-    api_url = str(api_url).strip().rstrip('/')
-    # Use 127.0.0.1 instead of localhost to avoid IPv6 connection refused when
-    # SkywarnPlus-NG listens on IPv4 only (0.0.0.0:8100). Python may resolve
-    # localhost to ::1 first, which fails in that case.
-    try:
-        from urllib.parse import urlparse, urlunparse
-        p = urlparse(api_url)
-        if p.hostname and p.hostname.lower() == 'localhost':
-            netloc = '127.0.0.1' + ('' if p.port is None else f':{p.port}')
-            api_url = urlunparse(p._replace(netloc=netloc))
-    except Exception:
-        pass
-    status_url = f"{api_url}/api/status"
+    target = skywarn_api_target(api_url)
+    if target is None:
+        print(f"[{product}] refusing unsafe API_URL")
+        _debug_log("API_URL rejected | returning API Error for all")
+        one = f'"{enabled_text}<br>{error_text}"'
+        return {n: one for n in node_list} if node_list else {"": one}
+    api_urls, api_headers = target
+    # Peers are validated literal addresses (localhost already rewritten to 127.0.0.1).
+    suffix = "/api/status"
     if node_list:
         nodes_param = ",".join(str(n).strip() for n in node_list)
-        status_url = f"{status_url}?nodes={nodes_param}"
-    print(f"[{product}] GET {status_url}")
+        suffix = f"{suffix}?nodes={nodes_param}"
+    status_url = api_urls[0].rstrip("/") + suffix
+    print(f"[{product}] GET {status_url}" + (f" Host={api_headers.get('Host')}" if api_headers.get("Host") else ""))
 
     try:
-        from urllib.parse import urlparse
-        _u = urlparse(status_url)
-        _no_proxy = _u.hostname in ('127.0.0.1', 'localhost', '::1')
-        _kw = {'proxies': {'http': None, 'https': None}} if _no_proxy else {}
-        response = requests.get(status_url, timeout=5, **_kw)
+        # No redirects: a 302 to a link-local metadata URL would bypass the checks above.
+        response = skywarn_get(api_urls, api_headers, suffix, timeout=5)
+        peer_url = getattr(response, "url", None) or status_url
+        peer_url = str(peer_url)
         if response.status_code != 200:
             body_snippet = getattr(response, 'text', None) or ""
             err_detail = ""
@@ -497,11 +697,11 @@ def get_alerts_from_api(api_url, master_enable, nodes=None):
                     err_detail = parsed["error"]
             except Exception:
                 pass
-            msg = f"{product} API error: {status_url}"
+            msg = f"{product} API error: {peer_url}"
             if err_detail:
                 msg += f" | {err_detail}"
             _log_skywarn_api_error(msg, status_code=response.status_code, body_snippet=body_snippet or err_detail)
-            _debug_log(f"API HTTP error {response.status_code} request={status_url} | returning API Error for all")
+            _debug_log(f"API HTTP error {response.status_code} request={peer_url} | returning API Error for all")
             one = f'"{enabled_text}<br>{error_text}"'
             return {n: one for n in node_list} if node_list else {"": one}
 

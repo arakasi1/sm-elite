@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import os
 import sys
 import tempfile
 import time
@@ -23,13 +24,42 @@ STATUS_SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "ast_node_st
 
 
 def load_status_script():
-    # The updater imports requests at the top; a stub is enough for these checks.
-    stub = None if "requests" in sys.modules else types.ModuleType("requests")
-    with mock.patch.dict(sys.modules, {"requests": stub} if stub else {}):
-        spec = importlib.util.spec_from_file_location("smelite_node_status", STATUS_SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+    # Prefer the real package; otherwise a minimal stub is enough for import-time checks.
+    try:
+        import requests  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("requests")
+        request_exc = type("RequestException", (Exception,), {})
+        stub.exceptions = types.SimpleNamespace(
+            RequestException=request_exc,
+            ConnectionError=type("ConnectionError", (request_exc,), {}),
+            Timeout=type("Timeout", (request_exc,), {}),
+        )
+        stub.Session = mock.Mock
+        stub.get = mock.Mock
+        with mock.patch.dict(sys.modules, {"requests": stub}):
+            spec = importlib.util.spec_from_file_location("smelite_node_status", STATUS_SCRIPT)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return module
+    spec = importlib.util.spec_from_file_location("smelite_node_status", STATUS_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
     return module
+
+class PlayPathTests(unittest.TestCase):
+    def test_runtime_tts_path_passes_check_command(self):
+        from smelite.commands import check_command
+
+        path = "/run/smelite/tts-abc123"
+        self.assertEqual(
+            check_command(f"rpt localplay 1998 {path}"),
+            f"rpt localplay 1998 {path}",
+        )
+        self.assertEqual(
+            check_command(f"rpt playback 1998 {path}"),
+            f"rpt playback 1998 {path}",
+        )
 
 
 class NodeStatusInputTests(unittest.TestCase):
@@ -72,6 +102,8 @@ class NodeStatusInputTests(unittest.TestCase):
 
 class NodeStatusUnitTests(unittest.TestCase):
     UNIT = STATUS_SCRIPT.parent.parent / "debian" / "sm-elite.sm-elite-node-status.service"
+    DASHBOARD = STATUS_SCRIPT.parent.parent / "debian" / "sm-elite.service"
+    POSTINST = STATUS_SCRIPT.parent.parent / "debian" / "sm-elite.postinst"
 
     def test_updater_runs_as_asterisk_not_root(self):
         import configparser
@@ -84,16 +116,186 @@ class NodeStatusUnitTests(unittest.TestCase):
         self.assertEqual(service["Group"], "asterisk")
         self.assertEqual(service["NoNewPrivileges"], "yes")
 
+    def test_dashboard_keeps_sudo_but_sandboxes_the_rest(self):
+        import configparser
+
+        unit = configparser.ConfigParser(strict=False, interpolation=None)
+        unit.optionxform = str
+        unit.read(self.DASHBOARD)
+        service = unit["Service"]
+        self.assertEqual(service["NoNewPrivileges"], "no")
+        self.assertEqual(service["ProtectSystem"], "full")
+        self.assertEqual(service["RuntimeDirectory"], "smelite")
+        self.assertEqual(service["RuntimeDirectoryMode"], "0755")
+        self.assertEqual(service["UMask"], "0077")
+        paths = service["ReadWritePaths"]
+        self.assertIn("/etc/sm-elite", paths)
+        self.assertIn("/var/lib/sm-elite", paths)
+        for optional in ("/etc/asterisk", "/var/backups/smelite", "/usr/local/share/asterisk/sounds"):
+            self.assertIn(f"-{optional}", paths)
+
+    def test_postinst_creates_helper_write_dirs_for_readwritepaths(self):
+        text = self.POSTINST.read_text(encoding="utf-8")
+        self.assertIn("install -d -m 0700 /var/backups/smelite", text)
+        self.assertIn("if [ ! -e /usr/local/share/asterisk/sounds ]", text)
+        self.assertIn('install -d -m 2755 -o asterisk -g "$(id -gn asterisk)"', text)
+        self.assertIn("install -d -m 0755 /usr/local/share/asterisk/sounds", text)
+
+
+class SkywarnUrlTests(unittest.TestCase):
+    def setUp(self):
+        self.script = load_status_script()
+
+    def test_safe_local_urls_are_kept(self):
+        self.assertEqual(self.script.skywarn_api_base("http://127.0.0.1:8100/"), "http://127.0.0.1:8100")
+        urls, headers = self.script.skywarn_api_target("http://localhost:8100")
+        self.assertEqual(urls, ["http://127.0.0.1:8100", "http://[::1]:8100"])
+        self.assertEqual(headers.get("Host"), "localhost:8100")
+        urls, headers = self.script.skywarn_api_target("https://localhost/")
+        self.assertEqual(urls, ["https://127.0.0.1", "https://[::1]"])
+        self.assertEqual(headers.get("Host"), "localhost")
+        infos = [(self.script.socket.AF_INET, self.script.socket.SOCK_STREAM, 0, "", ("203.0.113.10", 0))]
+        with mock.patch.object(self.script.socket, "getaddrinfo", return_value=infos):
+            self.assertEqual(
+                self.script.skywarn_api_base("https://skywarn.example/skywarnplus-ng"),
+                "https://203.0.113.10/skywarnplus-ng",
+            )
+            urls, headers = self.script.skywarn_api_target("https://skywarn.example/skywarnplus-ng")
+            self.assertEqual(urls, ["https://203.0.113.10/skywarnplus-ng"])
+            self.assertEqual(headers.get("Host"), "skywarn.example")
+
+    def test_skywarn_get_keeps_path_parameters_on_the_base(self):
+        requests_mod = self.script.requests
+        ok = SimpleNamespace(status_code=200, text="{}")
+        session = mock.Mock()
+        session.get.return_value = ok
+        session.mount = mock.Mock()
+        session.close = mock.Mock()
+        with mock.patch.object(requests_mod, "Session", return_value=session):
+            self.script.skywarn_get("http://10.0.0.5:8100/skywarn;tenant=radio", {}, "/api/status")
+        self.assertEqual(session.get.call_args.args[0], "http://10.0.0.5:8100/skywarn;tenant=radio/api/status")
+
+    def test_hostname_keeps_all_safe_addresses_for_fallback(self):
+        infos = [
+            (self.script.socket.AF_INET, self.script.socket.SOCK_STREAM, 0, "", ("10.0.0.5", 0)),
+            (self.script.socket.AF_INET, self.script.socket.SOCK_STREAM, 0, "", ("10.0.0.6", 0)),
+            (self.script.socket.AF_INET6, self.script.socket.SOCK_STREAM, 0, "", ("2001:db8::1", 0, 0, 0)),
+        ]
+        with mock.patch.object(self.script.socket, "getaddrinfo", return_value=infos):
+            urls, headers = self.script.skywarn_api_target("http://skywarn.example:8100")
+        self.assertEqual(
+            urls,
+            ["http://10.0.0.5:8100", "http://10.0.0.6:8100", "http://[2001:db8::1]:8100"],
+        )
+        self.assertEqual(headers.get("Host"), "skywarn.example:8100")
+
+    def test_skywarn_get_falls_back_across_pinned_addresses(self):
+        requests_mod = self.script.requests
+        ok = SimpleNamespace(status_code=200, text="{}")
+        session = mock.Mock()
+        session.get.side_effect = [
+            requests_mod.exceptions.ConnectionError("down"),
+            ok,
+        ]
+        session.mount = mock.Mock()
+        session.close = mock.Mock()
+        with mock.patch.object(requests_mod, "Session", return_value=session):
+            response = self.script.skywarn_get(
+                ["http://10.0.0.5:8100", "http://10.0.0.6:8100"],
+                {"Host": "skywarn.example:8100"},
+                "/api/status",
+            )
+        self.assertIs(response, ok)
+        self.assertEqual(
+            [call.kwargs.get("proxies") for call in session.get.call_args_list],
+            [{"http": None, "https": None}, {"http": None, "https": None}],
+        )
+        self.assertEqual(
+            [call.args[0] for call in session.get.call_args_list],
+            ["http://10.0.0.5:8100/api/status", "http://10.0.0.6:8100/api/status"],
+        )
+
+    def test_skywarn_get_honors_ca_bundle_without_trust_env(self):
+        requests_mod = self.script.requests
+        ok = SimpleNamespace(status_code=200, text="{}")
+        session = mock.Mock()
+        session.get.return_value = ok
+        session.mount = mock.Mock()
+        session.close = mock.Mock()
+        with tempfile.NamedTemporaryFile() as ca:
+            with mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": ca.name}, clear=False):
+                with mock.patch.object(requests_mod, "Session", return_value=session):
+                    with mock.patch.object(self.script, "_host_ssl_adapter", return_value=object()):
+                        self.script.skywarn_get(
+                            "https://203.0.113.10",
+                            {"Host": "skywarn.example"},
+                            "/api/status",
+                        )
+        self.assertFalse(session.trust_env)
+        self.assertEqual(session.get.call_args.kwargs["verify"], ca.name)
+        self.assertEqual(session.get.call_args.kwargs["proxies"], {"http": None, "https": None})
+        session.mount.assert_called_once()
+
+    def test_unsafe_urls_are_refused(self):
+        for bad in (
+            "file:///etc/passwd",
+            "gopher://127.0.0.1:70/",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[fd00:ec2::254]/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://100.100.100.200/",
+            "http://metadata.google.internal/",
+            "http://user:pass@127.0.0.1:8100/",
+            "http://127.0.0.1:bad/",
+            "http://bad..example:8100/",
+            "",
+            "not a url",
+        ):
+            self.assertIsNone(self.script.skywarn_api_base(bad), bad)
+
+    def test_hostname_resolving_to_link_local_is_refused(self):
+        infos = [(self.script.socket.AF_INET, self.script.socket.SOCK_STREAM, 0, "", ("169.254.169.254", 0))]
+        with mock.patch.object(self.script.socket, "getaddrinfo", return_value=infos):
+            self.assertIsNone(self.script.skywarn_api_base("http://evil.example/api"))
+
+    def test_hostname_resolving_to_aws_imds_v6_is_refused(self):
+        infos = [(self.script.socket.AF_INET6, self.script.socket.SOCK_STREAM, 0, "", ("fd00:ec2::254", 0, 0, 0))]
+        with mock.patch.object(self.script.socket, "getaddrinfo", return_value=infos):
+            self.assertIsNone(self.script.skywarn_api_base("http://evil.example/api"))
+
+    def test_uptime_and_disk_use_argv_not_a_shell(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if argv[:1] == ["uptime"]:
+                return SimpleNamespace(returncode=0, stdout=" 10:00:00 up 1 day,  load average: 0.1, 0.2, 0.3\n", stderr="")
+            if argv[:1] == ["df"]:
+                return SimpleNamespace(returncode=0, stdout="Filesystem Size Used Avail Use% Mounted\n/dev/sda1 10G 4G 6G 40% /\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(self.script.subprocess, "run", side_effect=run):
+            self.assertIsNotNone(self.script.get_uptime())
+            self.assertIsNotNone(self.script.get_cpu_load())
+            self.assertIn("40%", self.script.get_disk_usage())
+        for argv, kwargs in calls:
+            self.assertIsInstance(argv, list)
+            self.assertFalse(kwargs.get("shell"))
+
 
 class AuthTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.auth = AuthStore(Path(self.tmp.name) / "smelite.db")
+        self.db_path = Path(self.tmp.name) / "smelite.db"
+        self.auth = AuthStore(self.db_path)
         self.auth.create_user("admin", "correct horse", "admin")
 
     def tearDown(self):
         self.auth.close()
         self.tmp.cleanup()
+
+    def test_database_file_is_owner_only(self):
+        self.assertEqual(self.db_path.stat().st_mode & 0o777, 0o600)
 
     async def test_verify_async_matches_verify(self):
         self.assertEqual((await self.auth.verify_async("admin", "correct horse")).name, "admin")
@@ -599,8 +801,8 @@ class ScheduleLoopTests(unittest.IsolatedAsyncioTestCase):
         ):
             await asyncio.wait_for(engine._schedule_loop(), 2)
         self.assertEqual(schedule.jobs.call_count, 2)
-        # The failed window is not offered again.
-        self.assertGreaterEqual(windows[1][0], windows[0][1])
+        # No job ran before the listing failed, so the same window is retried.
+        self.assertEqual(windows[1][0], windows[0][0])
         self.assertEqual(len(logged.records), 1)
         self.assertIn("schedule", logged.output[0])
 

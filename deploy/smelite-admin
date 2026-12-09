@@ -183,6 +183,11 @@ def install(target: Path, name: str, data: bytes, new_owner: tuple[int, int, int
             handle.write(data)
             handle.flush()
             uid, gid, mode = (info.st_uid, info.st_gid, info.st_mode & 0o7777) if info is not None else new_owner
+            # node-status (asterisk) and the dashboard both need read access via
+            # /etc/sm-elite mode 0751. Always 0644 so asterisk need not share a
+            # group with whatever owns the file after restore.
+            if name == "node_info.ini":
+                mode = 0o644
             if (uid, gid) != (os.geteuid(), os.getegid()) and (uid, gid) != (-1, -1):
                 os.fchown(handle.fileno(), uid, gid)
             os.fchmod(handle.fileno(), mode)
@@ -202,6 +207,16 @@ def sound_save(name: str) -> None:
     if not data or len(data) > MAX_SOUND_BYTES:
         fail("sound is empty or longer than 10 minutes")
     ANNOUNCEMENTS.mkdir(mode=0o2755, parents=True, exist_ok=True)
+    # sudo may inherit the dashboard UMask=0077; force modes Asterisk can use.
+    # Open the real directory (no symlink follow) before chmod.
+    try:
+        ann_fd = os.open(ANNOUNCEMENTS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        fail("announcements folder is not a usable directory")
+    try:
+        os.fchmod(ann_fd, 0o2755)
+    finally:
+        os.close(ann_fd)
     target = ANNOUNCEMENTS / f"{name}.ulaw"
     fd, temp = tempfile.mkstemp(prefix=f".{name}.", dir=ANNOUNCEMENTS)
     try:

@@ -10,12 +10,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
 import aiohttp
 
 log = logging.getLogger("smelite")
+
+# Public AllStar feeds use numeric node ids; HTML nav lines like
+# ``Home | Status | Help | Contact`` must not replace a good cache.
+_NODE_ID = re.compile(r"^[0-9]{1,8}$")
 
 
 def parse_directory(text: str) -> dict[str, dict[str, str]]:
@@ -28,7 +33,7 @@ def parse_directory(text: str) -> dict[str, dict[str, str]]:
         if len(parts) < 4:
             continue
         node = parts[0].strip()
-        if not node:
+        if not _NODE_ID.fullmatch(node):
             continue
         found[node] = {
             "call": parts[1].strip(),
@@ -78,16 +83,45 @@ class NodeDirectory:
         self.private_file = private_file
         self.url = url
         self.refresh_seconds = max(60, refresh_minutes * 60)
+        self.public_rows: dict[str, dict[str, str]] = {}
         self.rows: dict[str, dict[str, str]] = {}
         self.loaded_at = 0.0
 
-    def load_files(self) -> None:
-        rows: dict[str, dict[str, str]] = {}
-        if self.public_file.is_file():
-            rows.update(parse_directory(self.public_file.read_text(encoding="utf-8", errors="replace")))
-        if self.private_file.is_file():
-            rows.update(parse_directory(self.private_file.read_text(encoding="utf-8", errors="replace")))
+    def _merge(self, public: dict[str, dict[str, str]], private: dict[str, dict[str, str]]) -> None:
+        self.public_rows = dict(public)
+        rows = dict(public)
+        rows.update(private)
         self.rows = rows
+
+    def _read_file(self, path: Path) -> dict[str, dict[str, str]]:
+        if not path.is_file():
+            return {}
+        return parse_directory(path.read_text(encoding="utf-8", errors="replace"))
+
+    def load_files(self) -> None:
+        self._merge(self._read_file(self.public_file), self._read_file(self.private_file))
+        self.loaded_at = time.time()
+
+    def _reload_after_failure(self) -> None:
+        """Advance ``loaded_at`` without dropping the last good public snapshot.
+
+        Rebuild from the stored public snapshot plus the current private file so
+        removed private overrides disappear. Always bump ``loaded_at`` even when
+        a local read fails, so the loop backs off for a full refresh interval.
+        """
+        public = dict(self.public_rows)
+        try:
+            if self.public_file.is_file():
+                loaded = self._read_file(self.public_file)
+                if loaded:
+                    public = loaded
+        except OSError as exc:
+            log.warning("node directory public reload failed: %s; keeping memory snapshot", exc)
+        try:
+            private = self._read_file(self.private_file)
+            self._merge(public, private)
+        except OSError as exc:
+            log.warning("node directory private reload failed: %s; keeping memory snapshot", exc)
         self.loaded_at = time.time()
 
     def needs_refresh(self, now: float | None = None) -> bool:
@@ -95,30 +129,31 @@ class NodeDirectory:
         return (now - self.loaded_at) >= self.refresh_seconds
 
     async def refresh(self, session) -> None:
-        """Download the public directory, then re-read the private overlay."""
+        """Download the public directory, then re-read the private overlay.
+
+        Network and write failures still advance ``loaded_at`` so the directory
+        loop waits the normal refresh interval instead of retrying every 30
+        seconds, without wiping the last good public rows when the file is gone.
+        """
         if not self.url:
             self.load_files()
             return
         try:
             async with session.get(self.url, timeout=30) as response:
                 if response.status != 200:
-                    self.load_files()
+                    self._reload_after_failure()
                     return
                 text = await response.text(errors="replace")
-        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
-            # Still re-read the files so loaded_at moves and the loop doesn't retry every tick.
-            self.load_files()
-            return
-        if not parse_directory(text):
-            # An empty body or an HTML error page; keep the copy we have.
-            log.warning("node directory download had no entries; keeping %s", self.public_file)
-            self.load_files()
-            return
-        self.public_file.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.public_file.with_name(self.public_file.name + ".tmp")
-        try:
+            if not parse_directory(text):
+                # An empty body or an HTML error page; keep the copy we have.
+                log.warning("node directory download had no entries; keeping %s", self.public_file)
+                self._reload_after_failure()
+                return
+            self.public_file.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.public_file.with_name(self.public_file.name + ".tmp")
             temp.write_text(text, encoding="utf-8")
             os.replace(temp, self.public_file)
-        except OSError as exc:
-            log.warning("node directory write failed: %s", exc)
-        self.load_files()
+            self.load_files()
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
+            log.warning("node directory download failed: %s; keeping %s", exc, self.public_file)
+            self._reload_after_failure()

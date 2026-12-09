@@ -561,24 +561,33 @@ class Engine:
         last = time.time()
         while not self.stop.is_set():
             await asyncio.sleep(10)
-            now = time.time()
-            if now < last - 3600:
-                log.warning("schedule: the clock went back %.0f seconds; carrying on from now", last - now)
-                last = now
-            # Advance first, so a failed pass skips its minutes instead of running jobs twice.
-            start, last = last, max(last, now)
             try:
-                minutes = due_minutes(start, now)
+                now = time.time()
+                if now < last - 3600:
+                    log.warning("schedule: the clock went back %.0f seconds; carrying on from now", last - now)
+                    last = now
+                minutes = due_minutes(last, now)
+                # Advance last after each successful minute so a later failure
+                # does not replay earlier minutes. After the final minute in a
+                # batch, jump to ``now`` so the current wall-clock minute is not
+                # reconsidered on the next tick (due_minutes starts after last).
+                # Minutes older than CATCH_UP_MINUTES are dropped by design.
+                done = max(last, now)
                 if self.schedule is None or not minutes:
+                    last = done
                     continue
-                for moment in minutes:
+                for index, moment in enumerate(minutes):
                     await self.run_due(moment)
+                    last = done if index + 1 == len(minutes) else moment.timestamp()
             except Exception:
-                log.exception("schedule: pass failed; jobs due in it were skipped")
+                log.exception("schedule: cycle failed; retrying")
 
     async def run_due(self, moment: datetime) -> None:
         """Run every job set for this minute; a one-time job turns itself off."""
-        for job in self.schedule.jobs():
+        # Materialize first so a mid-scan store error cannot leave some jobs done
+        # and still retry the whole minute.
+        jobs = list(self.schedule.jobs())
+        for job in jobs:
             if not job.runs_at(moment):
                 continue
             try:
@@ -587,7 +596,10 @@ class Engine:
                 log.exception("schedule: job %s failed", job.id)
             finally:
                 if job.date:
-                    self.schedule.set_enabled(job.id, False)
+                    try:
+                        self.schedule.set_enabled(job.id, False)
+                    except Exception:
+                        log.exception("schedule: could not disable one-time job %s", job.id)
 
     async def run_scheduled(self, job: Job, *, by: str = "", peer: str = "schedule") -> str:
         """Run one job as its owner, store the result, and log it."""

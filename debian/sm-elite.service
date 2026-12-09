@@ -12,6 +12,25 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m smelite --config /etc/sm-elite/smelite.ini
 Restart=on-failure
 RestartSec=3
+# Session DBs and most new files stay service-private; TTS audio is chmod'd 0644 for Asterisk.
+# Admin saves of node_info.ini and announcements go through the root helper,
+# which fchmod's files (0644) and announcement dirs (2755) so sudo-inherited
+# umask cannot leave them private from asterisk.
+UMask=0077
+# Speech temp files go in RuntimeDirectory itself (0755). mkstemp would leave
+# audio 0600 under this umask; speak() fchmod's the .ul file to 0644 before
+# Play Now issues ``rpt localplay <node> /run/smelite/tts-*``.
+RuntimeDirectory=smelite
+RuntimeDirectoryMode=0755
+# Admin tools need sudo → root helper in this mount namespace, so keep elevation
+# and leave the helper's write folders writable under ProtectSystem=full.
+NoNewPrivileges=no
+ProtectSystem=full
+ProtectHome=yes
+# "-" = ignore when missing. postinst creates backups + sounds so those bind;
+# /etc/asterisk stays optional until ASL is installed — restart sm-elite afterward
+# so the new directory is remounted read-write in this namespace.
+ReadWritePaths=/etc/sm-elite /var/lib/sm-elite -/etc/asterisk -/var/backups/smelite -/usr/local/share/asterisk/sounds
 
 [Install]
 WantedBy=multi-user.target
