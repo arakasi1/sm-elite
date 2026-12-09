@@ -19,6 +19,20 @@ if [ "$1" = "configure" ]; then
         --admin \
         --helper /usr/lib/sm-elite/smelite-admin \
         || echo "sm-elite: could not write /etc/sm-elite; see the messages above" >&2
+    # Root helper writes admin backups and announcements here; create early so
+    # the unit's ReadWritePaths mounts always have a real directory to bind
+    # under ProtectSystem=full (optional "-" paths are skipped when missing).
+    install -d -m 0700 /var/backups/smelite
+    # Create only when missing so an existing ASL sounds dir keeps its mode.
+    # Own as the asterisk account's primary group when present (name may not be
+    # "asterisk"). Root helper writes still work; ASL package install runs as root.
+    if [ ! -e /usr/local/share/asterisk/sounds ]; then
+        if getent passwd asterisk >/dev/null 2>&1; then
+            install -d -m 2755 -o asterisk -g "$(id -gn asterisk)" /usr/local/share/asterisk/sounds
+        else
+            install -d -m 0755 /usr/local/share/asterisk/sounds
+        fi
+    fi
 fi
 
 if [ -e /usr/share/apache2/apache2-maintscript-helper ]; then

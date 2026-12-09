@@ -19,7 +19,9 @@ API_URL = http://127.0.0.1:8100
 
 - `NODE` lists the nodes to update. A fresh install fills it in from `rpt.conf`.
 - Weather needs [saytime_weather_rb](https://github.com/hardenedpenguin/saytime_weather_rb) (`sudo apt install saytime-weather-rb`). Set `WX_CODE` to a ZIP or airport code and `WX_LOCATION` to the name to show, or set `WX_USE_GPS = yes`. With the placeholder `00000` the weather line stays empty.
-- Alerts come from [SkywarnPlus-NG](https://github.com/hardenedpenguin/SkywarnPlus-NG). The install turns SkywarnPlus-NG alerts on when that package is installed.
+- Alerts come from [SkywarnPlus-NG](https://github.com/hardenedpenguin/SkywarnPlus-NG). The install turns SkywarnPlus-NG alerts on when that package is installed. `API_URL` must be the final `http` or `https` base (no credentials, no redirects — set the HTTPS URL directly if the service redirects). The updater refuses link-local addresses, AWS IMDS (`169.254.169.254` / `fd00:ec2::254`), Alibaba IMDS (`100.100.100.200`), and classic metadata hostnames such as `metadata.google.internal` — not every cloud provider's metadata endpoint. Requests go to the pinned address directly; `HTTP(S)_PROXY` and `.netrc` are ignored so neither can bypass that pinning (proxy-only or netrc-only routes are unsupported).
+
+
 - `TEMP_UNIT` is `F` or `C`.
 
 The updater runs as the `asterisk` user, the same account Asterisk runs as on ASL3, so it needs no root access. A weather script it calls must be runnable by that user, as it already is when `rpt.conf` calls it.

@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
 import unicodedata
 from pathlib import Path
@@ -27,6 +28,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,120}")
 ANNOUNCE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 ANNOUNCE_DIR = "announcements"
 SCOPES = {"local": "localplay", "links": "playback"}
+# Prefer systemd RuntimeDirectory (/run/smelite/tts); /tmp only when not under systemd.
 TEMP_DIR = Path(tempfile.gettempdir()) / "smelite-tts"
 UPLOAD_TYPES = {".mp3": "mp3", ".wav": "wav"}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -50,6 +52,76 @@ def clean_text(text: str, limit: int) -> str:
     if len(text) > limit:
         raise SoundError(f"keep it under {limit} characters")
     return text
+
+
+def tts_dir() -> Path:
+    """Folder Asterisk can read for rendered speech.
+
+    Under the packaged unit, systemd sets RUNTIME_DIRECTORY (mode 0755) to a
+    service-owned path outside world-writable /tmp. Use that directory itself so
+    UMask=0077 never leaves a 0700 child Asterisk cannot traverse. Fall back to
+    TEMP_DIR for demo and tests (ensure_tts_dir still chmod's it to 0755).
+
+    Systemd may put several colon-separated paths in RUNTIME_DIRECTORY when the
+    unit lists multiple RuntimeDirectory= entries; use the first real path.
+    """
+    runtime = os.environ.get("RUNTIME_DIRECTORY", "").strip()
+    if runtime:
+        first = next((part for part in runtime.split(":") if part), "")
+        if first:
+            return Path(first)
+    return TEMP_DIR
+
+
+def _reject_symlink_components(path: Path) -> None:
+    """Refuse any symlink in the path so chmod cannot follow a planted redirect."""
+    parts = path.parts
+    if not parts:
+        raise SoundError(f"TTS folder {path} is not a usable directory")
+    current = Path(parts[0])
+    if current.is_symlink():
+        raise SoundError(f"TTS folder {path} is a symlink; remove it and try again")
+    for part in parts[1:]:
+        current = current / part
+        if current.is_symlink():
+            raise SoundError(f"TTS folder {path} is a symlink; remove it and try again")
+
+
+def ensure_tts_dir(path: Path) -> Path:
+    """Create or reuse a real directory we own; never chmod through a symlink.
+
+    A planted symlink at a predictable /tmp name used to make ``os.chmod``
+    widen ``/var/lib/sm-elite`` to 0755. Refuse links and foreign owners.
+    Open with ``O_NOFOLLOW`` and ``fchmod`` so a replace between check and chmod
+    cannot retarget the mode change (relevant for the non-systemd /tmp fallback).
+    """
+    path = Path(path)
+    if not path.exists():
+        parent = path.parent
+        _reject_symlink_components(parent)
+        try:
+            os.mkdir(path, 0o755)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise SoundError(f"TTS folder {path} could not be created: {exc.strerror}") from exc
+    _reject_symlink_components(path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise SoundError(f"TTS folder {path} is not a usable directory") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SoundError(f"TTS folder {path} is not a usable directory")
+        if info.st_uid != os.geteuid():
+            raise SoundError(f"TTS folder {path} is not owned by SM-Elite")
+        # Always chmod: with UMask=0077 a fresh mkdir(0o755) is actually 0700.
+        # Asterisk plays extensionless paths under this 0755 directory (0644 audio).
+        os.fchmod(fd, 0o755)
+    finally:
+        os.close(fd)
+    return path
 
 
 class Sounds:
@@ -121,13 +193,12 @@ class Sounds:
         if voice not in self.voices():
             raise SoundError("pick one of the installed voices")
         if self.demo:
-            return str(TEMP_DIR / "demo"), round(len(text) / 14, 1)
+            return str(tts_dir() / "demo"), round(len(text) / 14, 1)
         if self._lock.locked():
             raise SoundError("another announcement is being prepared; try again in a moment")
         async with self._lock:
-            TEMP_DIR.mkdir(mode=0o755, exist_ok=True)
-            os.chmod(TEMP_DIR, 0o755)
-            fd, base = tempfile.mkstemp(prefix="tts-", dir=TEMP_DIR)
+            folder = ensure_tts_dir(tts_dir())
+            fd, base = tempfile.mkstemp(prefix="tts-", dir=folder)
             os.close(fd)
             os.unlink(base)
             wav, ulaw = base + ".wav", base + ".ul"
@@ -135,7 +206,15 @@ class Sounds:
                 model = self.voices_dir / f"{voice}.onnx"
                 await self._run([self.piper, "--model", str(model), "--output_file", wav], text.encode())
                 await self._run([self.sox, wav, "-r", "8000", "-c", "1", "-t", "ul", ulaw])
-                os.chmod(ulaw, 0o644)
+                # Asterisk must read this; fchmod the real file (UMask would leave 0600).
+                try:
+                    ul_fd = os.open(ulaw, os.O_RDONLY | os.O_NOFOLLOW)
+                except OSError as exc:
+                    raise SoundError("TTS output is not a usable audio file") from exc
+                try:
+                    os.fchmod(ul_fd, 0o644)
+                finally:
+                    os.close(ul_fd)
             except BaseException:
                 if os.path.exists(ulaw):
                     os.unlink(ulaw)

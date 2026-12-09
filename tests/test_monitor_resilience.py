@@ -145,6 +145,127 @@ class DirectoryRefreshTests(unittest.IsolatedAsyncioTestCase):
         rows, _text = await self.refresh("2001|N0CALL|Caf\xe9|Here\n".encode("latin-1"), "")
         self.assertEqual(rows["2001"]["call"], "N0CALL")
 
+    async def test_html_error_body_keeps_the_directory(self):
+        with self.assertLogs("smelite", "WARNING"):
+            rows, text = await self.refresh(b"<html>error</html>\n", "2000|N0CALL|Hub|Here\n")
+        self.assertIn("2000", rows)
+        self.assertEqual(text, "2000|N0CALL|Hub|Here\n")
+
+    async def test_html_nav_lines_do_not_replace_the_directory(self):
+        with self.assertLogs("smelite", "WARNING"):
+            rows, text = await self.refresh(
+                b"Home | Status | Help | Contact\n",
+                "2000|N0CALL|Hub|Here\n",
+            )
+        self.assertIn("2000", rows)
+        self.assertEqual(text, "2000|N0CALL|Hub|Here\n")
+
+    async def test_missing_public_file_keeps_loaded_rows(self):
+        import aiohttp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            public = Path(tmp) / "astdb.txt"
+            private = Path(tmp) / "private.txt"
+            public.write_text("2000|N0CALL|Hub|Here\n")
+            private.write_text("1999|N0PRIV|Private|Here\n")
+            directory = NodeDirectory(public, private, "http://127.0.0.1:9/astdb.txt", 15)
+            directory.load_files()
+            public.unlink()
+            session = mock.AsyncMock()
+            session.get = mock.Mock(side_effect=aiohttp.ClientConnectionError("down"))
+            with self.assertLogs("smelite", "WARNING"):
+                await directory.refresh(session)
+            self.assertEqual(set(directory.rows), {"2000", "1999"})
+
+    async def test_client_error_backs_off_and_keeps_the_overlay(self):
+        import aiohttp
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            public = Path(tmp) / "astdb.txt"
+            private = Path(tmp) / "private.txt"
+            public.write_text("2000|N0CALL|Hub|Here\n")
+            private.write_text("1999|N0PRIV|Private|Here\n")
+            directory = NodeDirectory(public, private, "http://127.0.0.1:9/astdb.txt", 15)
+            directory.load_files()
+            stale = time.time() - directory.refresh_seconds - 1
+            directory.loaded_at = stale
+            self.assertTrue(directory.needs_refresh(time.time()))
+            session = mock.AsyncMock()
+            session.get = mock.Mock(side_effect=aiohttp.ClientConnectionError("down"))
+            with self.assertLogs("smelite", "WARNING"):
+                await directory.refresh(session)
+            self.assertGreater(directory.loaded_at, stale)
+            self.assertFalse(directory.needs_refresh(directory.loaded_at + 60))
+            self.assertEqual(set(directory.rows), {"2000", "1999"})
+            self.assertEqual(public.read_text(), "2000|N0CALL|Hub|Here\n")
+
+
+class ScheduleLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_schedule_loop_survives_a_listing_failure(self):
+        from datetime import datetime
+
+        engine = Engine(Settings(demo=True), auth=None, directory=None)
+        engine.schedule = SimpleNamespace(jobs=mock.Mock(return_value=[]))
+        engine.stop = asyncio.Event()
+        seen_last = []
+        moment = datetime(2024, 1, 1, 12, 0)
+        runs = {"n": 0}
+
+        async def run_due(_moment):
+            runs["n"] += 1
+            if runs["n"] == 1:
+                raise RuntimeError("locked")
+
+        engine.run_due = run_due
+
+        def due_minutes(last, now):
+            seen_last.append(last)
+            if len(seen_last) >= 2:
+                engine.stop.set()
+            return [moment]
+
+        with mock.patch.object(monitor, "due_minutes", side_effect=due_minutes), \
+                mock.patch.object(monitor.asyncio, "sleep", mock.AsyncMock()):
+            with self.assertLogs("smelite", "ERROR"):
+                await engine._schedule_loop()
+        self.assertEqual(runs["n"], 2)
+        # A failed pass must not advance last, or that due minute is skipped.
+        self.assertEqual(seen_last[0], seen_last[1])
+
+    async def test_schedule_advances_last_after_each_successful_minute(self):
+        from datetime import datetime
+
+        engine = Engine(Settings(demo=True), auth=None, directory=None)
+        moments = [datetime(2024, 1, 1, 12, 0), datetime(2024, 1, 1, 12, 1)]
+        calls = []
+
+        async def run_due(moment):
+            calls.append(moment)
+            if moment == moments[1]:
+                raise RuntimeError("listing failed")
+
+        engine.schedule = SimpleNamespace(jobs=mock.Mock(return_value=[]))
+        engine.run_due = run_due
+        engine.stop = asyncio.Event()
+        seen_last = []
+
+        def due(last, now):
+            seen_last.append(last)
+            if len(seen_last) == 1:
+                return list(moments)
+            engine.stop.set()
+            return []
+
+        with mock.patch.object(monitor, "due_minutes", side_effect=due), \
+                mock.patch.object(monitor.asyncio, "sleep", mock.AsyncMock()):
+            with self.assertLogs("smelite", "ERROR"):
+                await engine._schedule_loop()
+        self.assertEqual(calls, moments)
+        # First minute succeeded; last advanced past it before the second failed.
+        self.assertGreaterEqual(seen_last[1], moments[0].timestamp())
+        self.assertLess(seen_last[1], moments[1].timestamp())
+
 
 if __name__ == "__main__":
     unittest.main()
