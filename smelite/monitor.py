@@ -210,6 +210,7 @@ class Engine:
         self._ticks: dict[str, int] = {}
         self._echolink: dict[str, tuple[str, float]] = {}
         self._tasks: list[asyncio.Task] = []
+        self._held: dict[tuple[str, ...], float] = {}
         self._polite: dict[str, asyncio.Task] = {}
         self.login_failures: dict[str, list[float]] = {}
 
@@ -292,10 +293,14 @@ class Engine:
                     if cfg is not None:
                         interval = min(interval, max(0.4, cfg.poll_interval))
                 # Hosts are polled side by side; nodes on one host still go in order.
-                # The task group cancels and awaits the other hosts if one fails.
+                # Each host contains its own failure, so one host failing never cancels
+                # another mid-request; the task group still awaits them all on shutdown.
+                groups = self._host_groups(polled)
+                # Forget hold-offs for groups that changed shape when the watched set did.
+                self._held = {key: until for key, until in self._held.items() if list(key) in groups}
                 async with asyncio.TaskGroup() as group_tasks:
-                    for group in self._host_groups(polled):
-                        group_tasks.create_task(self._poll_group(group, watched))
+                    for group in groups:
+                        group_tasks.create_task(self._poll_group_guarded(group, watched))
                 self._prune()
             except Exception:
                 log.exception("poll: cycle failed; retrying in %.0f seconds", LOOP_RETRY)
@@ -309,6 +314,19 @@ class Engine:
             key = AmiPool.key(cfg.ami()) if cfg is not None and not self.settings.demo else ("node", node_id)
             groups.setdefault(key, []).append(node_id)
         return list(groups.values())
+
+    async def _poll_group_guarded(self, nodes: list[str], watched: set[str]) -> None:
+        """Poll one host group; after a failure, hold just that group off for LOOP_RETRY."""
+        key = tuple(nodes)
+        if time.monotonic() < self._held.get(key, 0.0):
+            return
+        try:
+            await self._poll_group(nodes, watched)
+        except Exception:
+            log.exception("poll: %s failed; retrying in %.0f seconds", ", ".join(nodes), LOOP_RETRY)
+            self._held[key] = time.monotonic() + LOOP_RETRY
+        else:
+            self._held.pop(key, None)
 
     async def _poll_group(self, nodes: list[str], watched: set[str]) -> None:
         for node_id in nodes:
@@ -544,12 +562,16 @@ class Engine:
             if now < last - 3600:
                 log.warning("schedule: the clock went back %.0f seconds; carrying on from now", last - now)
                 last = now
-            minutes = due_minutes(last, now)
-            last = max(last, now)
-            if self.schedule is None or not minutes:
-                continue
-            for moment in minutes:
-                await self.run_due(moment)
+            # Advance first, so a failed pass skips its minutes instead of running jobs twice.
+            start, last = last, max(last, now)
+            try:
+                minutes = due_minutes(start, now)
+                if self.schedule is None or not minutes:
+                    continue
+                for moment in minutes:
+                    await self.run_due(moment)
+            except Exception:
+                log.exception("schedule: pass failed; jobs due in it were skipped")
 
     async def run_due(self, moment: datetime) -> None:
         """Run every job set for this minute; a one-time job turns itself off."""
