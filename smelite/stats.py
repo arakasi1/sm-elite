@@ -21,6 +21,7 @@ from typing import Any
 # so request latency does not waste budget.
 STATS_PER_MINUTE = 30
 STATS_MIN_GAP = 60.0 / STATS_PER_MINUTE
+STATS_MAX_GAP = 60.0
 RETRY_AFTER_MAX = 300.0
 STATS_NODE_URL = "https://stats.allstarlink.org/api/stats/{node}"
 
@@ -175,7 +176,9 @@ class StatsLimiter:
     """Space per-node stats request starts within ASL's 30/minute budget."""
 
     def __init__(self, gap: float = STATS_MIN_GAP, per_minute: int = STATS_PER_MINUTE):
-        self.gap = max(float(gap), STATS_MIN_GAP)
+        gap = float(gap)
+        # max() with nan returns nan, and an infinite gap would stall the loop forever.
+        self.gap = min(max(gap, STATS_MIN_GAP), STATS_MAX_GAP) if math.isfinite(gap) else STATS_MIN_GAP
         self.per_minute = max(1, int(per_minute))
         self._times: deque[float] = deque()
         self._next = 0.0

@@ -8,14 +8,16 @@ extra node numbers that share the stanza's AMI login.
 from __future__ import annotations
 
 import configparser
+import logging
 import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .stats import STATS_MIN_GAP
+from .stats import STATS_MAX_GAP, STATS_MIN_GAP
 
-STATS_MAX_GAP = 60.0
+log = logging.getLogger("smelite")
+
 
 @dataclass
 class NodeConfig:
@@ -237,8 +239,9 @@ def load_settings(path: Path) -> Settings:
     # ASL allows 30 per-node stats requests per minute per IP; never go faster.
     gap = float(stats.get("min_gap_seconds", settings.stats_gap))
     if not math.isfinite(gap):
-        raise ValueError("[stats] min_gap_seconds must be a finite number")
-    settings.stats_gap = min(max(STATS_MIN_GAP, gap), STATS_MAX_GAP)
+        log.warning("[stats] min_gap_seconds %r is not finite; using the default %.1f s", stats.get("min_gap_seconds"), settings.stats_gap)
+    else:
+        settings.stats_gap = min(max(STATS_MIN_GAP, gap), STATS_MAX_GAP)
 
     history = parser["history"] if parser.has_section("history") else {}
     settings.history_enabled = history.get("enabled", "yes").strip().lower() not in {"no", "false", "0"}
