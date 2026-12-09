@@ -1021,8 +1021,11 @@ async function loadHeard() {
     state.heardBuffer = null;
     for (const message of buffered) onHeard(message);
   } catch {
-    if (state.heardBuffer === buffered) state.heardBuffer = null;
+    // A superseded request must not clear a newer load or drop its buffer.
+    if (state.heardBuffer !== buffered) return;
+    state.heardBuffer = null;
     state.heardEnabled = false;
+    for (const message of buffered) onHeard(message);
   }
   renderHeard();
 }

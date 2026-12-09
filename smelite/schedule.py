@@ -163,14 +163,19 @@ def local_minute(stamp: float, zone: tzinfo | None = None) -> datetime:
     return datetime.fromtimestamp(stamp, zone).replace(tzinfo=None)
 
 
-def due_minutes(last: float, now: float, zone: tzinfo | None = None) -> list[datetime]:
+def due_minutes(last: float | datetime, now: float | datetime, zone: tzinfo | None = None) -> list[datetime]:
     """Local minutes to run for the whole minutes after ``last`` up to ``now``, oldest first.
 
-    ``last`` and ``now`` are epoch seconds, so a clock that goes back finds
-    nothing new and catch-up covers at most a few real minutes. When clocks
-    fall back the repeated hour is skipped, since it already ran; when they
-    spring forward the local minutes that never happen run together at the gap.
+    ``last`` and ``now`` are epoch seconds (``datetime`` is accepted and converted),
+    so a clock that goes back finds nothing new and catch-up covers at most a few
+    real minutes. When clocks fall back the repeated hour is skipped, since it
+    already ran; when they spring forward the local minutes that never happen run
+    together at the gap.
     """
+    if isinstance(last, datetime):
+        last = last.timestamp()
+    if isinstance(now, datetime):
+        now = now.timestamp()
     end = int(now // 60) * 60
     stamp = max(int(last // 60) * 60 + 60, end - (CATCH_UP_MINUTES - 1) * 60)
     found = []
