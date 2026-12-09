@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from aiohttp import ClientSession, web
+from aiohttp import ClientConnectionError, ClientPayloadError, ClientSession, ServerDisconnectedError, web
 from aiohttp.test_utils import TestServer
 
 from smelite import monitor
@@ -144,6 +144,77 @@ class DirectoryRefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_utf8_download_is_read(self):
         rows, _text = await self.refresh("2001|N0CALL|Caf\xe9|Here\n".encode("latin-1"), "")
         self.assertEqual(rows["2001"]["call"], "N0CALL")
+
+    def make(self, tmp, session_get=None):
+        public = Path(tmp) / "astdb.txt"
+        private = Path(tmp) / "private.txt"
+        public.write_text("2000|N0CALL|Hub|Here\n")
+        private.write_text("3000|W0PRV|Mine|Here\n")
+        return NodeDirectory(public, private, "http://example.invalid/astdb.txt", 15), public
+
+    async def test_download_errors_still_reload_files_and_stamp_loaded_at(self):
+        errors = (
+            ClientConnectionError("x"),
+            ServerDisconnectedError(),
+            ClientPayloadError("x"),
+            asyncio.TimeoutError(),
+        )
+        for error in errors:
+            with tempfile.TemporaryDirectory() as tmp:
+                directory, _public = self.make(tmp)
+                session = SimpleNamespace(get=mock.Mock(side_effect=error))
+                await directory.refresh(session)
+                self.assertFalse(directory.needs_refresh(), error)
+                self.assertIn("3000", directory.rows, error)
+                self.assertIn("2000", directory.rows, error)
+
+    async def test_error_while_reading_body_is_survived(self):
+        response = mock.MagicMock(status=200)
+        response.text = mock.AsyncMock(side_effect=ClientPayloadError("cut"))
+        context = mock.MagicMock()
+        context.__aenter__ = mock.AsyncMock(return_value=response)
+        context.__aexit__ = mock.AsyncMock(return_value=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory, _public = self.make(tmp)
+            await directory.refresh(SimpleNamespace(get=lambda url, timeout: context))
+            self.assertFalse(directory.needs_refresh())
+            self.assertIn("3000", directory.rows)
+
+    async def test_write_failure_still_reloads_files_and_stamps_loaded_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory, public = self.make(tmp)
+            response = mock.MagicMock(status=200)
+            response.text = mock.AsyncMock(return_value="2001|N0CALL|New|Here\n")
+            context = mock.MagicMock()
+            context.__aenter__ = mock.AsyncMock(return_value=response)
+            context.__aexit__ = mock.AsyncMock(return_value=False)
+            with mock.patch("smelite.astdb.os.replace", side_effect=OSError("disk full")):
+                await directory.refresh(SimpleNamespace(get=lambda url, timeout: context))
+            self.assertFalse(directory.needs_refresh())
+            self.assertIn("3000", directory.rows)
+            self.assertEqual(public.read_text(), "2000|N0CALL|Hub|Here\n")
+
+    async def test_html_body_with_200_leaves_file_and_rows_unchanged(self):
+        with self.assertLogs("smelite", "WARNING"):
+            rows, text = await self.refresh(b"<html><body>Bad Gateway</body></html>", "2000|N0CALL|Hub|Here\n")
+        self.assertEqual(text, "2000|N0CALL|Hub|Here\n")
+        self.assertEqual(list(rows), ["2000"])
+
+    async def test_rejected_body_stamps_loaded_at_and_keeps_private_overlay(self):
+        async def handler(request):
+            return web.Response(body=b"<html>oops</html>", content_type="text/html")
+
+        app = web.Application()
+        app.router.add_get("/astdb.txt", handler)
+        async with TestServer(app) as server, ClientSession() as session:
+            with tempfile.TemporaryDirectory() as tmp:
+                directory, _public = self.make(tmp)
+                directory.url = str(server.make_url("/astdb.txt"))
+                with self.assertLogs("smelite", "WARNING"):
+                    await directory.refresh(session)
+                self.assertFalse(directory.needs_refresh())
+                self.assertIn("3000", directory.rows)
+                self.assertIn("2000", directory.rows)
 
 
 if __name__ == "__main__":

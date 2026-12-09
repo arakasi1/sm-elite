@@ -7,10 +7,13 @@ AllScan's asdb.txt replaces directory text for private nodes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from pathlib import Path
+
+import aiohttp
 
 log = logging.getLogger("smelite")
 
@@ -102,7 +105,8 @@ class NodeDirectory:
                     self.load_files()
                     return
                 text = await response.text(errors="replace")
-        except OSError:
+        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+            # Still re-read the files so loaded_at moves and the loop doesn't retry every tick.
             self.load_files()
             return
         if not parse_directory(text):
@@ -112,6 +116,9 @@ class NodeDirectory:
             return
         self.public_file.parent.mkdir(parents=True, exist_ok=True)
         temp = self.public_file.with_name(self.public_file.name + ".tmp")
-        temp.write_text(text, encoding="utf-8")
-        os.replace(temp, self.public_file)
+        try:
+            temp.write_text(text, encoding="utf-8")
+            os.replace(temp, self.public_file)
+        except OSError as exc:
+            log.warning("node directory write failed: %s", exc)
         self.load_files()
