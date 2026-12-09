@@ -1290,13 +1290,14 @@ const DISPLAY_PARTS = [
   ]],
 ];
 const HEARD_ROWS = [5, 10, 25, 50];
-const display = { hidden: new Set(), heardRows: 5 };
+const display = { hidden: new Set(), heardRows: 5, tempUnit: "F" };
 
 function loadDisplay() {
   try {
     const saved = JSON.parse(localStorage.getItem(DISPLAY_KEY) || "{}");
     display.hidden = new Set(Array.isArray(saved.hidden) ? saved.hidden : []);
     if (HEARD_ROWS.includes(saved.heardRows)) display.heardRows = saved.heardRows;
+    if (saved.tempUnit === "C" || saved.tempUnit === "F") display.tempUnit = saved.tempUnit;
   } catch {
     localStorage.removeItem(DISPLAY_KEY);
   }
@@ -1304,9 +1305,14 @@ function loadDisplay() {
 }
 
 function saveDisplay() {
-  localStorage.setItem(DISPLAY_KEY, JSON.stringify({ hidden: [...display.hidden], heardRows: display.heardRows }));
+  localStorage.setItem(DISPLAY_KEY, JSON.stringify({
+    hidden: [...display.hidden],
+    heardRows: display.heardRows,
+    tempUnit: display.tempUnit,
+  }));
   applyDisplay();
   renderHeard();
+  refreshHealth();
 }
 
 function applyDisplay() {
@@ -1346,6 +1352,7 @@ function openDisplay() {
     host.append(set);
   }
   $("display-heard-rows").value = String(display.heardRows);
+  $("display-temp-unit").value = display.tempUnit;
   $("display-dialog").showModal();
 }
 
@@ -1354,6 +1361,10 @@ function wireDisplay() {
   $("display-close").addEventListener("click", () => $("display-dialog").close());
   $("display-heard-rows").addEventListener("change", (event) => {
     display.heardRows = Number(event.target.value) || 5;
+    saveDisplay();
+  });
+  $("display-temp-unit").addEventListener("change", (event) => {
+    display.tempUnit = event.target.value === "C" ? "C" : "F";
     saveDisplay();
   });
   $("display-reset").addEventListener("click", () => {
@@ -1436,18 +1447,25 @@ async function socketNeedsLogin() {
   }
 }
 
+function healthTempLabel(celsius) {
+  if (display.tempUnit === "C") return `${celsius}°C`;
+  return `${Math.round((celsius * 9) / 5 + 32)}°F`;
+}
+
 async function refreshHealth() {
   try {
     const health = await api("/api/health");
     const host = health.host || {};
     const bits = [];
     if (health.demo) bits.push("demo");
-    if (host.temp_c !== undefined) bits.push(`${host.temp_c}°C`);
+    if (host.temp_c !== undefined && host.temp_c !== null) bits.push(healthTempLabel(host.temp_c));
     if (host.load) bits.push(`load ${host.load[0]}`);
     if (host.disk_pct !== undefined && host.disk_pct !== null) bits.push(`disk ${host.disk_pct}%`);
     $("health").textContent = bits.join(" · ") || "online";
+    $("health").title = "This SM-Elite server (not remote AllStar nodes)";
   } catch {
     $("health").textContent = "offline";
+    $("health").title = "";
   }
 }
 

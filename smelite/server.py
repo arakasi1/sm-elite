@@ -360,23 +360,22 @@ async def site_disconnect_first_set(request: web.Request) -> web.Response:
 
 
 def _host_facts() -> dict:
+    """Vitals for the dashboard host (the top-bar pill), not remote AllStar nodes.
+
+    Temp uses the same hwmon/thermal_zone0 path as the node-status updater so a
+    single-box install does not show two different sensors. Disk percent is an
+    integer like ``df`` Use%% on ``/``.
+    """
     facts: dict = {}
     load_path = Path("/proc/loadavg")
     if load_path.is_file():
         facts["load"] = load_path.read_text(encoding="utf-8").split()[:3]
-    thermal = Path("/sys/class/thermal")
-    zones = sorted(thermal.glob("thermal_zone*/temp")) if thermal.is_dir() else []
-    for zone in zones:
-        try:
-            celsius = int(zone.read_text().strip()) / 1000
-        except (OSError, ValueError):
-            continue
-        if celsius > 0:
-            facts["temp_c"] = round(celsius, 1)
-            break
+    temp_c = sysinfo.cpu_temp_c()
+    if temp_c is not None:
+        facts["temp_c"] = temp_c
     usage = shutil.disk_usage("/")
     facts["disk_free_gb"] = round(usage.free / 1024**3, 1)
-    facts["disk_pct"] = round(100 * usage.used / usage.total, 1) if usage.total else None
+    facts["disk_pct"] = round(100 * usage.used / usage.total) if usage.total else None
     return facts
 
 

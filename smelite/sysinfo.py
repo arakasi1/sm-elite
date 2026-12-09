@@ -75,11 +75,18 @@ def _disks() -> list[dict]:
     return disks[:8]
 
 
-def _temperature() -> float | None:
-    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
-        raw = _read(str(zone / "temp")).strip()
-        if raw.lstrip("-").isdigit():
-            return round(int(raw) / 1000, 1)
+def cpu_temp_c() -> float | None:
+    """CPU/SoC temperature in Celsius; same order as the node-status updater."""
+    hwmon = Path("/sys/class/hwmon")
+    if hwmon.is_dir():
+        for path in sorted(hwmon.glob("hwmon*/temp1_input")):
+            raw = _read(str(path)).strip()
+            if raw.isdigit():
+                return round(int(raw) / 1000, 1)
+    thermal = Path("/sys/class/thermal/thermal_zone0/temp")
+    raw = _read(str(thermal)).strip()
+    if raw.isdigit():
+        return round(int(raw) / 1000, 1)
     return None
 
 
@@ -96,7 +103,7 @@ def host_facts() -> dict:
         "load": [round(value, 2) for value in os.getloadavg()],
         "memory": _memory(),
         "disks": _disks(),
-        "temp_c": _temperature(),
+        "temp_c": cpu_temp_c(),
     }
 
 

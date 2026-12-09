@@ -328,7 +328,7 @@
 
   <dialog id="display-dialog" class="wide">
     <h2>Display</h2>
-    <p class="hint">Choose what this browser shows. Other browsers and users keep their own choices.</p>
+    <p class="hint">Choose what this browser shows. Other browsers and users keep their own choices. The top-bar temp, load, and disk figures are for this SM-Elite server.</p>
     <div id="display-groups" class="display-groups"></div>
     <label class="inline">Last heard rows
       <select id="display-heard-rows">
@@ -336,6 +336,12 @@
         <option value="10">10</option>
         <option value="25">25</option>
         <option value="50">50</option>
+      </select>
+    </label>
+    <label class="inline">Top-bar temperature
+      <select id="display-temp-unit">
+        <option value="F">Fahrenheit (°F)</option>
+        <option value="C">Celsius (°C)</option>
       </select>
     </label>
     <div class="dialog-actions">
