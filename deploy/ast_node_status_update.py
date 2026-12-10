@@ -644,11 +644,16 @@ def _log_skywarn_api_error(msg, status_code=None, body_snippet=None):
         pass
 
 
-def _format_alert_html(enabled_text, has_alerts, alerts, no_alerts_text="<span style='color: #FF0000;'>No Alerts</span>", max_len=None):
+# Fork fix (quiet status block): no alerts publish an empty ALERT so the card stays quiet. The quotes
+# keep the value truthy, so a quiet node never inherits another node's alert.
+QUIET_ALERT = '""'
+
+
+def _format_alert_html(enabled_text, has_alerts, alerts, max_len=None):
     """Format alert data as HTML. Add full alerts only; stop before exceeding max_len (no mid-word truncation).
     When max_len is set, alerts that would exceed it are left out."""
     if not has_alerts or not alerts:
-        return f'"{enabled_text}<br>{no_alerts_text}"'
+        return QUIET_ALERT
     prefix = f"{enabled_text}<br>"
     total = prefix
     first = True
@@ -674,8 +679,7 @@ def _format_alert_html(enabled_text, has_alerts, alerts, no_alerts_text="<span s
         total = candidate
         first = False
     if total == prefix:
-        head = enabled_text
-        return f'"{head}<br>{no_alerts_text}"'
+        return QUIET_ALERT
     return f'"{total}"'
 
 
@@ -705,14 +709,13 @@ def get_alerts_from_api(api_url, master_enable, nodes=None):
     github_link = '<a href=\'https://github.com/hardenedpenguin/SkywarnPlus-NG\' style=\'color: inherit; text-decoration: none;\'>SkywarnPlus-NG</a>'
 
     enabled_text = f'<span style=\'color: SpringGreen;\'><b><u>{github_link} Enabled</u></b></span>'
-    disabled_text = f'<span style=\'color: darkorange;\'><b><u>{github_link} Disabled</u></b></span>'
-    no_alerts_text = '<span style=\'color: #FF0000;\'>No Alerts</span>'
     error_text = '<span style=\'color: #FF0000;\'>API Error</span>'
 
     node_list = [n.strip() for n in (nodes or []) if n and str(n).strip()]
-    fallback = f'"{disabled_text}"'
+    # Fork fix (quiet status block): disabled, or no answer, publishes the quiet empty ALERT.
+    fallback = QUIET_ALERT
     if master_enable.lower() != "yes":
-        _debug_log("MASTER_ENABLE != yes | returning disabled for all")
+        _debug_log("MASTER_ENABLE != yes | returning an empty ALERT for all")
         return {n: fallback for n in node_list} if node_list else {"": fallback}
 
     target = skywarn_api_target(api_url)
@@ -795,13 +798,13 @@ def get_alerts_from_api(api_url, master_enable, nodes=None):
                     alist = per.get("alerts", [])
                     if not isinstance(alist, list):
                         alist = []
-                    result[node] = _format_alert_html(enabled_text, has, alist, no_alerts_text, max_len=ALERT_MAX_LEN)
+                    result[node] = _format_alert_html(enabled_text, has, alist, max_len=ALERT_MAX_LEN)
                     _debug_log(f"node={node} source=per_node has_alerts={has} alerts={len(alist)} snippet={_snippet(result[node])}")
                 else:
-                    result[node] = _format_alert_html(enabled_text, has_alerts, alerts, no_alerts_text, max_len=ALERT_MAX_LEN)
+                    result[node] = _format_alert_html(enabled_text, has_alerts, alerts, max_len=ALERT_MAX_LEN)
                     _debug_log(f"node={node} source=global_fallback has_alerts={has_alerts} snippet={_snippet(result[node])}")
         else:
-            single = _format_alert_html(enabled_text, has_alerts, alerts, no_alerts_text, max_len=ALERT_MAX_LEN)
+            single = _format_alert_html(enabled_text, has_alerts, alerts, max_len=ALERT_MAX_LEN)
             _debug_log(f"source=global single snippet={_snippet(single)}")
             for node in node_list:
                 result[node] = single

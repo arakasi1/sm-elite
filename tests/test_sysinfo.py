@@ -27,6 +27,31 @@ class SysinfoTests(unittest.TestCase):
         self.assertGreater(facts["memory"]["total"], 0)
         self.assertTrue(all(d["total"] >= d["used"] for d in facts["disks"]))
 
+    def test_health_levels_turn_amber_then_red(self):
+        calm = {"temp_c": 50.0, "load": ["0.40", "0.30", "0.20"], "cores": 4, "disk_pct": 40}
+        self.assertEqual(sysinfo.health_levels(calm), {"temp": "ok", "load": "ok", "disk": "ok", "level": "ok"})
+        # Amber from 65 °C, a 1-minute load of one per core, and 80% disk.
+        warm = {"temp_c": 65.0, "load": ["4.00", "1.0", "1.0"], "cores": 4, "disk_pct": 80}
+        self.assertEqual(sysinfo.health_levels(warm), {"temp": "warn", "load": "warn", "disk": "warn", "level": "warn"})
+        # Red from 75 °C, two per core, and 90% disk; the pill takes the worst.
+        self.assertEqual(sysinfo.health_levels({**calm, "temp_c": 75.0})["level"], "crit")
+        self.assertEqual(sysinfo.health_levels({**calm, "load": ["8.00", "1", "1"]})["load"], "crit")
+        self.assertEqual(sysinfo.health_levels({**calm, "disk_pct": 90}), {"temp": "ok", "load": "ok", "disk": "crit", "level": "crit"})
+        self.assertEqual(sysinfo.health_levels({**calm, "temp_c": 64.9, "disk_pct": 79})["level"], "ok")
+
+    def test_health_levels_skip_missing_figures(self):
+        self.assertEqual(sysinfo.health_levels({"disk_pct": None}), {"level": "ok"})
+        # An unknown core count counts as one core.
+        self.assertEqual(sysinfo.health_levels({"load": ["1.5"], "cores": None}), {"load": "warn", "level": "warn"})
+
+    def test_health_pill_facts_carry_uptime_and_levels(self):
+        from smelite.server import _host_facts
+
+        facts = _host_facts()
+        self.assertGreater(facts["uptime"], 0)
+        self.assertGreaterEqual(facts["cores"], 1)
+        self.assertIn(facts["levels"]["level"], ("ok", "warn", "crit"))
+
     def test_services_with_no_names(self):
         self.assertEqual(asyncio.run(sysinfo.services([])), [])
 

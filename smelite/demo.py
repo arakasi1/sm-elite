@@ -97,7 +97,7 @@ def snapshot(node: str, now: float | None = None) -> dict[str, Any]:
         "remote_keyed": remote_keyed,
         "remote_keyed_node": "27339" if remote_keyed else None,
         "uptime": 86400 + int(now) % 40000,
-        "vars": {"cpu_temp": "51.4", "cpu_load": "0.18", "WX": "72F", "ALERT": "None", "DISK": "38%"},
+        "vars": {"cpu_temp": "51.4", "cpu_load": "0.18", "WX": "72F", "DISK": "38%"},
         "conns": conns,
         "direct": len(conns),
         "linked": 7,

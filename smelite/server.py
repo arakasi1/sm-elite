@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import socket
@@ -376,6 +377,12 @@ def _host_facts() -> dict:
     usage = shutil.disk_usage("/")
     facts["disk_free_gb"] = round(usage.free / 1024**3, 1)
     facts["disk_pct"] = round(100 * usage.used / usage.total) if usage.total else None
+    # Fork fix (machine stats in the header pill): uptime and levels for the pill's detail.
+    uptime = Path("/proc/uptime")
+    if uptime.is_file():
+        facts["uptime"] = float(uptime.read_text(encoding="utf-8").split()[0])
+    facts["cores"] = os.cpu_count() or 1
+    facts["levels"] = sysinfo.health_levels(facts)
     return facts
 
 

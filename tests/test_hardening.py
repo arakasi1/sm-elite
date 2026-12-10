@@ -100,6 +100,72 @@ class NodeStatusInputTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class NodeStatusAlertTests(unittest.TestCase):
+    """What one updater run writes to each node's ALERT for a SkywarnPlus-NG answer."""
+
+    def run_updater(self, master_enable="yes", payload=None):
+        """Run the script as the timer does and return each node's ALERT command."""
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        ini = Path(work.name) / "node_info.ini"
+        ini.write_text(
+            "[general]\nNODE = 1998 1999\nWX_CODE = 00000\nWX_LOCATION =\nTEMP_UNIT = F\n"
+            f"[skywarnplus]\nMASTER_ENABLE = {master_enable}\nAPI_URL = http://127.0.0.1:8100\n",
+            encoding="utf-8",
+        )
+        response = SimpleNamespace(status_code=200, url="http://127.0.0.1:8100/api/status", text="", json=lambda: payload)
+        session = mock.Mock()
+        session.get.return_value = response
+        request_exc = type("RequestException", (Exception,), {})
+        fake_requests = types.ModuleType("requests")
+        fake_requests.exceptions = types.SimpleNamespace(
+            RequestException=request_exc,
+            ConnectionError=type("ConnectionError", (request_exc,), {}),
+            Timeout=type("Timeout", (request_exc,), {}),
+        )
+        fake_requests.Session = mock.Mock(return_value=session)
+        commands = []
+
+        def run(argv, **kwargs):
+            commands.append(argv)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        real_isfile = os.path.isfile
+        with mock.patch.dict(sys.modules, {"requests": fake_requests}), \
+                mock.patch.dict(os.environ, {"SMELITE_NODE_INFO": str(ini)}), \
+                mock.patch("subprocess.run", side_effect=run), \
+                mock.patch("os.path.isfile", side_effect=lambda p: p == "/etc/asterisk/rpt.conf" or real_isfile(p)), \
+                mock.patch("builtins.print"), \
+                self.assertRaises(SystemExit):
+            import runpy
+            runpy.run_path(str(STATUS_SCRIPT), run_name="__main__")
+        alerts = {}
+        for argv in commands:
+            if len(argv) == 3 and argv[0] == "/usr/sbin/asterisk" and " ALERT=" in argv[2]:
+                alerts[argv[2].split()[3]] = argv[2].split(" ALERT=", 1)[1]
+        return alerts
+
+    def test_disabled_publishes_an_empty_alert(self):
+        self.assertEqual(self.run_updater(master_enable="no"), {"1998": '""', "1999": '""'})
+
+    def test_no_alerts_publishes_an_empty_alert(self):
+        alerts = self.run_updater(payload={"has_alerts": False, "alerts": []})
+        self.assertEqual(alerts, {"1998": '""', "1999": '""'})
+
+    def test_real_alert_still_publishes_its_text(self):
+        alerts = self.run_updater(payload={
+            "has_alerts": True,
+            "alerts": [],
+            "alerts_by_node": {
+                "1998": {"has_alerts": True, "alerts": [{"event": "Tornado Warning", "severity": "Extreme"}]},
+                "1999": {"has_alerts": False, "alerts": []},
+            },
+        })
+        self.assertIn("Tornado Warning", alerts["1998"])
+        # A quiet node must not borrow the first node's alert.
+        self.assertEqual(alerts["1999"], '""')
+
+
 class NodeStatusUnitTests(unittest.TestCase):
     UNIT = STATUS_SCRIPT.parent.parent / "debian" / "sm-elite.sm-elite-node-status.service"
     DASHBOARD = STATUS_SCRIPT.parent.parent / "debian" / "sm-elite.service"

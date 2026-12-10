@@ -139,10 +139,8 @@ class ParserTests(unittest.TestCase):
             "cpu_up": "Up 8 hours, 16 minutes",
         }
         status = node_status(variables)
-        self.assertEqual(status["alert"], [
-            {"text": "SkywarnPlus-NG Enabled", "color": "SpringGreen"},
-            {"text": "No Alerts", "color": "#FF0000"},
-        ])
+        # An older updater's "Enabled / No Alerts" banner is not an alert.
+        self.assertNotIn("alert", status)
         self.assertEqual(status["wx"], "Alvin, Texas (63°F, 17°C / Clear)")
         self.assertEqual(status["temp"], {"text": "125 F", "level": "ok"})
         self.assertEqual(status["uptime"], "Up 8 hours, 16 minutes")
@@ -150,6 +148,31 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(temperature("61.5")["level"], "hot")
         evil = styled_lines("<span style='color: red;background:url(x)'>x</span><br><span style='color: expression(1)'>y</span>")
         self.assertEqual(evil, [{"text": "x", "color": "red"}, {"text": "y"}])
+
+    def test_skywarnplus_banners_are_dropped_and_real_alerts_kept(self):
+        banner = (
+            "<span style='color: SpringGreen;'><b><u><a href='https://github.com/hardenedpenguin/SkywarnPlus-NG' "
+            "style='color: inherit; text-decoration: none;'>SkywarnPlus-NG</a> Enabled</u></b></span>"
+        )
+        disabled = (
+            "<span style='color: darkorange;'><b><u><a href='https://github.com/hardenedpenguin/SkywarnPlus-NG' "
+            "style='color: inherit; text-decoration: none;'>SkywarnPlus-NG</a> Disabled</u></b></span>"
+        )
+        self.assertNotIn("alert", node_status({"ALERT": disabled}))
+        self.assertNotIn("alert", node_status({"ALERT": ""}))
+        status = node_status({"ALERT": (
+            f"{banner}<br><span style='color: #FF0000;'><b>Tornado Warning</b></span>"
+            "<br><span style='color: #FFCC00;'><b>Flood Watch</b></span>"
+        )})
+        self.assertEqual(status["alert"], [
+            {"text": "Tornado Warning", "color": "#FF0000"},
+            {"text": "Flood Watch", "color": "#FFCC00"},
+        ])
+        # Text that only mentions the product is still shown.
+        self.assertEqual(
+            node_status({"ALERT": "SkywarnPlus-NG API Offline"})["alert"],
+            [{"text": "SkywarnPlus-NG API Offline"}],
+        )
 
 
 if __name__ == "__main__":

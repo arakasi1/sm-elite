@@ -19,7 +19,7 @@ One AllStar dashboard that keeps the part of each existing monitor that is actua
 | --- | --- |
 | Allmon3 | One process owns AMI and pushes full JSON snapshots. Monitoring is open, control requires a login. Transmit state is local, network, telemetry, playback, or idle. Voters are data, not HTML. |
 | AllScan | Favorites use the Supermon `label[]` / `cmd[]` file. Activity (transmit percent, Rx%, link count) comes from the AllStar stats service, paced once on the server, without connecting to those nodes. |
-| supermon-ng | Connect, monitor, local monitor, disconnect, permanent links, DTMF, and command templates on one bar. The node status block (CPU, weather, SkywarnPlus alerts, disk) is shown as the node reports it. One websocket carries every node. |
+| supermon-ng | Connect, monitor, local monitor, disconnect, permanent links, DTMF, and command templates on one bar. The node status block shows weather and SkywarnPlus alerts as the node reports them; machine stats move to the header pill. One websocket carries every node. |
 
 Everything is original code, apart from the node status updater, which comes from supermon-ng (see [Node status block](docs/node-status.md)). The pieces that age badly stay out: per-button PHP permission files, HTML built inside the poller, a websocket port per node, one AMI session per browser, and shell commands as the control path.
 
@@ -59,7 +59,7 @@ Everything is original code, apart from the node status updater, which comes fro
 | [Configuration](docs/configuration.md) | every section of `smelite.ini` |
 | [Users and accounts](docs/users.md) | roles, node limits, passwords |
 | [Private node names](docs/node-names.md) | naming private, IRLP, and EchoLink nodes in `asdb.txt` |
-| [Node status block](docs/node-status.md) | weather, alerts, and system lines under each node card |
+| [Node status block](docs/node-status.md) | weather and alerts on each node card, and the header health pill |
 | [Announce](docs/announce.md) | text-to-speech, uploaded MP3 and WAV sounds, polite and priority playback |
 | [DVSwitch](docs/dvswitch.md) | bridges, networks, talkgroups, and the supermon-ng import |
 | [Schedule](docs/schedule.md) | timed and one-time actions |

@@ -71,11 +71,17 @@ def temperature(value: str) -> dict[str, str] | None:
     return {"text": text, "level": level}
 
 
+# Fork fix (quiet status block): banners that only say SkywarnPlus is on or off, or has no alerts.
+_QUIET_ALERT = re.compile(r"^(skywarnplus(-ng)?\s+(enabled|disabled)|no alerts)$", re.IGNORECASE)
+
+
 def node_status(variables: dict[str, str]) -> dict[str, Any]:
     """The supermon-style status block: alerts, weather, CPU, load, disk."""
     status: dict[str, Any] = {}
-    if variables.get("ALERT"):
-        status["alert"] = styled_lines(variables["ALERT"])
+    # Fork fix (quiet status block): older updaters and supermon-ng's own still publish a banner when nothing is wrong.
+    alerts = [line for line in styled_lines(variables.get("ALERT") or "") if not _QUIET_ALERT.match(line["text"])]
+    if alerts:
+        status["alert"] = alerts
     if variables.get("WX"):
         status["wx"] = plain_text(variables["WX"])
     if variables.get("cpu_temp"):

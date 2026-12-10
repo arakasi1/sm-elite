@@ -134,6 +134,30 @@ def cpu_temp_c(
     return None
 
 
+# Fork fix (machine stats in the header pill): thresholds (amber, red). Load is the 1-minute average per core.
+TEMP_LIMITS_C = (65.0, 75.0)
+LOAD_LIMITS_PER_CORE = (1.0, 2.0)
+DISK_LIMITS_PCT = (80, 90)
+_LEVELS = ("ok", "warn", "crit")
+
+
+def _level(value: float, limits: tuple[float, float]) -> str:
+    return _LEVELS[sum(value >= limit for limit in limits)]
+
+
+def health_levels(facts: dict) -> dict:
+    """``ok``/``warn``/``crit`` for each pill figure present, plus the worst as ``level``."""
+    levels = {}
+    if facts.get("temp_c") is not None:
+        levels["temp"] = _level(facts["temp_c"], TEMP_LIMITS_C)
+    if facts.get("load"):
+        levels["load"] = _level(float(facts["load"][0]) / (facts.get("cores") or 1), LOAD_LIMITS_PER_CORE)
+    if facts.get("disk_pct") is not None:
+        levels["disk"] = _level(facts["disk_pct"], DISK_LIMITS_PCT)
+    levels["level"] = max(levels.values(), key=_LEVELS.index, default="ok")
+    return levels
+
+
 def host_facts() -> dict:
     uptime = _read("/proc/uptime").split()
     return {

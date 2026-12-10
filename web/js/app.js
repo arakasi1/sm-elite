@@ -465,7 +465,7 @@ function cardFor(id) {
   card.className = "card";
   card.dataset.node = id;
   card.innerHTML = `
-    <header><h2 class="name"></h2><span class="meta muted"></span></header>
+    <header><h2 class="name"></h2><span class="alert-badge" hidden></span><span class="meta muted"></span></header>
     <div class="tx idle"></div>
     <div class="status"></div>
     <table>
@@ -495,6 +495,7 @@ function renderSnapshot(snap) {
   let label = TX_LABEL[mode] || "Idle";
   if (mode === "playback" && snap.remote_keyed_node) label += ` ${snap.remote_keyed_node}`;
   tx.textContent = label;
+  renderAlertBadge(card.querySelector(".alert-badge"), (snap.status || {}).alert || []);
   renderStatus(card.querySelector(".status"), snap.status || {});
   const body = card.querySelector("tbody");
   const seen = new Set();
@@ -552,33 +553,24 @@ function renderSnapshot(snap) {
   paintTransmit();
 }
 
+// Fork fix (quiet status block): a real alert is a compact badge beside the card title.
+function renderAlertBadge(badge, lines) {
+  badge.hidden = !lines.length;
+  if (!lines.length) return;
+  badge.textContent = lines.length > 1 ? `${lines[0].text} +${lines.length - 1}` : lines[0].text;
+  badge.title = lines.map((alert) => alert.text).join("\n");
+  badge.style.background = lines[0].color || "";
+}
+
+// Fork fix (machine stats in the header pill): the card keeps only the weather line.
 function renderStatus(box, status) {
   box.replaceChildren();
-  const line = (className, ...parts) => {
+  if (status.wx) {
     const row = document.createElement("div");
-    row.className = className;
-    row.append(...parts);
+    row.className = "wx";
+    row.textContent = status.wx;
     box.append(row);
-    return row;
-  };
-  for (const alert of status.alert || []) {
-    const row = line("alert", alert.text);
-    if (alert.color) row.style.color = alert.color;
   }
-  if (status.wx) line("wx", status.wx);
-  if (status.temp || status.uptime) {
-    const parts = ["CPU="];
-    if (status.temp) {
-      const badge = document.createElement("span");
-      badge.className = `temp ${status.temp.level}`;
-      badge.textContent = status.temp.text;
-      parts.push(badge);
-    }
-    if (status.uptime) parts.push(` - ${status.uptime}`);
-    line("cpu", ...parts);
-  }
-  if (status.load) line("load", status.load);
-  if (status.disk) line("disk", status.disk);
   box.hidden = !box.children.length;
 }
 
@@ -1274,9 +1266,6 @@ const DISPLAY_PARTS = [
   ["Node cards", [
     ["tx", "Transmit status"],
     ["alerts", "Alerts and weather"],
-    ["cpu", "CPU temperature and uptime"],
-    ["load", "Load average"],
-    ["disk", "Disk"],
     ["links", "Connection table"],
     ["map", "Link map"],
   ]],
@@ -1455,7 +1444,48 @@ function healthTempLabel(celsius) {
   return `${Math.round((celsius * 9) / 5 + 32)}°F`;
 }
 
+// Fork fix (machine stats in the header pill): figures on hover, a panel on click or tap.
+const HEALTH_WORDS = { warn: "high", crit: "very high" };
+
+function healthDetail(host) {
+  const levels = host.levels || {};
+  const rows = [];
+  const add = (label, value, level) => rows.push({ label, value, level: level || "ok" });
+  if (host.temp_c !== undefined && host.temp_c !== null) add("CPU temperature", healthTempLabel(host.temp_c), levels.temp);
+  if (host.load) add("Load", `${host.load.join(" · ")} (${host.cores || 1} cores)`, levels.load);
+  if (host.disk_pct !== undefined && host.disk_pct !== null) {
+    const free = host.disk_free_gb !== undefined ? `, ${host.disk_free_gb} GB free` : "";
+    add("Disk", `${host.disk_pct}% used${free}`, levels.disk);
+  }
+  if (host.uptime) add("Uptime", durationLabel(host.uptime));
+  return rows;
+}
+
+function renderHealthDetail(rows) {
+  const panel = $("health-detail");
+  panel.replaceChildren();
+  panel.hidden = !rows.length;
+  if (!rows.length) {
+    $("health-menu").open = false;
+    return;
+  }
+  const list = document.createElement("dl");
+  for (const row of rows) {
+    const term = document.createElement("dt");
+    term.textContent = row.label;
+    const value = document.createElement("dd");
+    value.className = row.level;
+    value.textContent = HEALTH_WORDS[row.level] ? `${row.value} · ${HEALTH_WORDS[row.level]}` : row.value;
+    list.append(term, value);
+  }
+  const note = document.createElement("p");
+  note.className = "muted small";
+  note.textContent = "This SM-Elite server (not remote AllStar nodes)";
+  panel.append(list, note);
+}
+
 async function refreshHealth() {
+  const pill = $("health");
   try {
     const health = await api("/api/health");
     const host = health.host || {};
@@ -1464,11 +1494,17 @@ async function refreshHealth() {
     if (host.temp_c !== undefined && host.temp_c !== null) bits.push(healthTempLabel(host.temp_c));
     if (host.load) bits.push(`load ${host.load[0]}`);
     if (host.disk_pct !== undefined && host.disk_pct !== null) bits.push(`disk ${host.disk_pct}%`);
-    $("health").textContent = bits.join(" · ") || "online";
-    $("health").title = "This SM-Elite server (not remote AllStar nodes)";
+    pill.textContent = bits.join(" · ") || "online";
+    const rows = healthDetail(host);
+    pill.title = ["This SM-Elite server (not remote AllStar nodes)",
+      ...rows.map((row) => `${row.label}: ${row.value}${HEALTH_WORDS[row.level] ? ` (${HEALTH_WORDS[row.level]})` : ""}`)].join("\n");
+    pill.className = `pill ${(host.levels || {}).level || "ok"}`;
+    renderHealthDetail(rows);
   } catch {
-    $("health").textContent = "offline";
-    $("health").title = "";
+    pill.textContent = "offline";
+    pill.title = "";
+    pill.className = "pill";
+    renderHealthDetail([]);
   }
 }
 
