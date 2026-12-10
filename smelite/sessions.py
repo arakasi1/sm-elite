@@ -7,10 +7,12 @@ when it connected (now minus the link's elapsed time) and disconnected (the
 last poll that still listed it), the key-ups and talk time heard from it, and
 its class:
 
-- Partner: the far end is a repeater with an operator tag. Whoever links into a
-  partner repeater is classed like anywhere else.
+- Partner: the far end is a hub or repeater with an operator tag. Whoever links
+  into a partner's node is classed like anywhere else.
 - Club: the far end is another node this dashboard watches.
-- Member: the far end is in an allowlist (``allowlist/<hub>``), node or callsign, exact match.
+- Member: the far end is in an allowlist (``allowlist/<hub>``), node or callsign,
+  exact match: a club hub's (one with no operator tag), or with no hubs any
+  node's but a partner's.
 - Visitor: everyone else.
 
 A link between two watched nodes shows on both, so it is kept once: on the
@@ -321,8 +323,9 @@ class SessionTracker:
     """Turn snapshots from every watched node into sessions in ``SessionStore``.
 
     ``watched`` is every node in config order, ``hubs`` those with ``role =
-    hub``, ``partners`` the repeaters with an operator tag. ``members`` (the
-    allowlist entries, upper case) is replaced by the engine as it rereads them.
+    hub``, ``partners`` the hubs and repeaters with an operator tag. ``members``
+    (the club hubs' allowlist entries, upper case) is replaced by the engine as
+    it rereads them.
     Key-ups come from a ``KeyTracker`` of its own, so they're counted whether
     or not Last heard is on. ``isp``, when given, names each new session's ISP.
     """

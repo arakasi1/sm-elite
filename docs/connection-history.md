@@ -34,9 +34,9 @@ A link between two nodes SM-Elite watches shows on both of them, so it is kept o
 
 Each session gets its class when it starts, in this order:
 
-1. **Partner**: the far end is a repeater with an `operator` tag in `nodes.ini`. A node linked into a partner repeater is classed by the rules below, like anywhere else.
+1. **Partner**: the far end is a hub or repeater with an `operator` tag in `nodes.ini`. A node linked into a partner's node is classed by the rules below, like anywhere else.
 2. **Club**: the far end is another node SM-Elite watches.
-3. **Member**: the far end's node number or callsign is in an allowlist (`allowlist/<node>` in the Asterisk database, as the **Who can connect** dialog edits). With node roles, the allowlists of the nodes with `role = hub` are read; with no roles, every configured node's. Matches are exact (a callsign is compared without regard to case). The lists are read at startup and every 5 minutes; a list that can't be read keeps its last contents. With no allowlist there are simply no Members.
+3. **Member**: the far end's node number or callsign is in an allowlist (`allowlist/<node>` in the Asterisk database, as the **Who can connect** dialog edits). With node roles, the allowlists of the nodes with `role = hub` and no `operator` tag are read (with roles but no hubs, every node's but a partner's); with no roles, every configured node's. So a partner's allowlist makes no Members, and a club member is a Member on the partner's nodes too. Matches are exact (a callsign is compared without regard to case). The lists are read at startup and every 5 minutes; a list that can't be read keeps its last contents. With no allowlist there are simply no Members.
 4. **Visitor**: everyone else.
 
 ### Restarts and lost nodes

@@ -589,10 +589,14 @@ class Engine:
     def _session_tracker(self, store: SessionStore | None) -> SessionTracker | None:
         if store is None:
             return None
-        partners = {node for node, info in self.network.repeaters.items() if info.operator}
         return SessionTracker(
-            store, self.settings.display_order(), self.network.hubs, partners, isp=IspLookup(self.settings.isp_database)
+            store, self.settings.display_order(), self.network.hubs, self._partners(),
+            isp=IspLookup(self.settings.isp_database),
         )
+
+    def _partners(self) -> set[str]:
+        """Fork feature (partner hub model, ADR 0004): every hub and repeater with an operator tag."""
+        return {node for node in self.network.nodes() if self.settings.node_info(node).operator}
 
     def _track_sessions(self, snapshot: dict) -> None:
         if self.sessions is None:
@@ -614,8 +618,10 @@ class Engine:
             log.warning("daily totals: could not count sessions: %s", exc)
 
     def _member_nodes(self) -> list[str]:
-        """Whose allowlists make a Member: the hubs', or with no roles every node's."""
-        return list(self.network.hubs) or self.settings.monitored_ids()
+        """Whose allowlists make a Member: the hubs', or with no hubs every node's; never a partner's."""
+        # Fork feature (partner hub model, ADR 0004): a partner's allowlist makes no Members.
+        partners = self._partners()
+        return [node for node in self.network.hubs or self.settings.monitored_ids() if node not in partners]
 
     async def refresh_members(self) -> None:
         """Reread the allowlists; a node that can't be read keeps its last list."""
@@ -635,7 +641,7 @@ class Engine:
                 log.warning("connection history: could not read allowlist/%s: %s", node, raw[7:])
                 continue
             self._allowlists[node] = parse_allowlist(raw, node)
-        self.sessions.members = set().union(*self._allowlists.values())
+        self.sessions.members = set().union(*(self._allowlists.get(node, set()) for node in self._member_nodes()))
 
     def _flush_sessions(self) -> None:
         if self.sessions is None:

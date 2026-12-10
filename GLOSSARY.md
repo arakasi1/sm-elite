@@ -8,8 +8,14 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Repeater**
 : A node with a radio that joins hubs and isn't connected to directly by outsiders: Webb Hill, Utah Hill, Toquerville, and ZDL's 57278. Set with `role = repeater`. Which hub it's in is never configured; it's read from its live links.
 
-**Operator** (of a repeater)
-: The group that owns a third-party repeater, such as ZDL. Shown as a tag; makes its sessions class Partner. Not to be confused with SM-Elite's *operator* login role.
+**Operator** (of a repeater or hub)
+: The group that owns a third-party node, such as ZDL. Set with `operator =` on a hub or repeater; shown as a tag. Not to be confused with SM-Elite's *operator* login role.
+
+**Partner**
+: A group with an operator tag on its nodes. It joins the club hub through its own hub, which its repeater sits in (ADR 0004). A session whose far end is any of its nodes is class Partner.
+
+**Member**
+: Someone on a club hub's allowlist (a hub without an operator tag). A Member is a Member on any node, the partner's included; a partner's allowlist makes no Members.
 
 **Transmission**
 : One key-up as heard across the network: an origin plus its echoes. Last heard shows one row per transmission.
@@ -30,7 +36,7 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : One link from connect to disconnect, with its IP, ISP, class, key-ups and talk time.
 
 **Class**
-: Who a session belongs to: Club (our own nodes), Partner (a repeater with an operator tag), Member (in the hub's allowlist), Visitor (everyone else).
+: Who a session belongs to: Club (our own nodes), Partner (a node with an operator tag, hub or repeater), Member (in a club hub's allowlist), Visitor (everyone else).
 
 **Move**
 : Put a repeater into a hub (or onto an outside node), replacing its current link: connect the new one, confirm it, then drop the old one.

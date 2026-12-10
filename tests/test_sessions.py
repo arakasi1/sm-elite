@@ -18,7 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 
 from smelite.auth import User
 
-from smelite.config import NodeConfig, Settings, load_settings
+from smelite.config import NodeConfig, NodeInfo, Settings, load_settings
 from smelite.history import HistoryStore
 from smelite.monitor import Engine
 from smelite.server import sessions_csv, sessions_list
@@ -437,6 +437,99 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.sessions.members)
         for member in engine.sessions.members:
             self.assertEqual(member, member.upper())
+
+
+# The partner hub model (#45): a club hub, a partner's hub and repeater (operator-tagged), and a club repeater.
+CLUB_HUB, PARTNER_HUB, CLUB_RPT, PARTNER_RPT = "1993", "1997", "1990", "1996"
+ON_CLUB_LIST, ON_PARTNER_LIST = "1982", "W7PTR"
+
+
+class PartnerHubTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sessions = SessionStore(Path(self.tmp.name) / "sessions.db")
+
+    def tearDown(self):
+        self.sessions.close()
+        self.tmp.cleanup()
+
+    async def engine(self, roles, lists):
+        nodes = [
+            NodeConfig(node=node, host="demo", port=0, user="demo", password="", network=NodeInfo(**info))
+            for node, info in roles.items()
+        ]
+        engine = Engine(Settings(demo=True, nodes=nodes, sessions_enabled=True), auth=None, directory=None,
+                        sessions=self.sessions)
+        for node, entries in lists.items():
+            engine._demo_access[("allowlist", node)] = {entry: "" for entry in entries}
+        await engine.refresh_members()
+        return engine
+
+    def classes(self, engine, *snapshots):
+        for snapshot in snapshots:
+            engine.sessions.observe(snapshot, 1000.0)
+        return {(row["node"], row["remote"]): row["class"] for row in self.sessions.find()}
+
+    async def test_any_operator_tagged_node_is_a_partner_and_only_club_hubs_make_members(self):
+        engine = await self.engine(
+            {
+                CLUB_HUB: {"role": "hub"},
+                PARTNER_HUB: {"role": "hub", "operator": "PTR"},
+                CLUB_RPT: {"role": "repeater"},
+                PARTNER_RPT: {"role": "repeater", "operator": "PTR"},
+            },
+            {CLUB_HUB: [ON_CLUB_LIST], PARTNER_HUB: [ON_PARTNER_LIST], PARTNER_RPT: [ON_PARTNER_LIST]},
+        )
+        found = self.classes(
+            engine,
+            snap(CLUB_HUB, conn(PARTNER_HUB, "00:01:00"), conn(PARTNER_RPT, "00:01:00"), conn(CLUB_RPT, "00:01:00"),
+                 conn(ON_PARTNER_LIST, "00:01:00")),
+            snap(PARTNER_HUB, conn(ON_CLUB_LIST, "00:01:00"), conn(ON_PARTNER_LIST, "00:01:00")),
+        )
+        self.assertEqual(found, {
+            # The far end is tagged, hub or repeater: Partner.
+            (CLUB_HUB, PARTNER_HUB): PARTNER,
+            (CLUB_HUB, PARTNER_RPT): PARTNER,
+            (CLUB_HUB, CLUB_RPT): CLUB,
+            # A partner's allowlist makes no Members, on its own hub or anywhere else.
+            (CLUB_HUB, ON_PARTNER_LIST): VISITOR,
+            (PARTNER_HUB, ON_PARTNER_LIST): VISITOR,
+            # A club member is a Member anywhere, the partner's hub included.
+            (PARTNER_HUB, ON_CLUB_LIST): MEMBER,
+        })
+
+    async def test_a_site_whose_only_hub_is_a_partners_has_no_members(self):
+        engine = await self.engine(
+            {PARTNER_HUB: {"role": "hub", "operator": "PTR"}, CLUB_RPT: {"role": "repeater"}},
+            {PARTNER_HUB: [ON_PARTNER_LIST], CLUB_RPT: [ON_CLUB_LIST]},
+        )
+        self.assertEqual(engine.sessions.members, set())
+        found = self.classes(engine, snap(PARTNER_HUB, conn(CLUB_RPT, "00:01:00"), conn(ON_PARTNER_LIST, "00:01:00")))
+        self.assertEqual(found, {(PARTNER_HUB, CLUB_RPT): CLUB, (PARTNER_HUB, ON_PARTNER_LIST): VISITOR})
+
+    async def test_with_no_hubs_every_allowlist_but_a_partners_counts(self):
+        engine = await self.engine(
+            {CLUB_RPT: {"role": "repeater"}, PARTNER_RPT: {"role": "repeater", "operator": "PTR"}},
+            {CLUB_RPT: [ON_CLUB_LIST], PARTNER_RPT: [ON_PARTNER_LIST]},
+        )
+        self.assertEqual(engine.sessions.members, {ON_CLUB_LIST})
+
+    async def test_without_roles_every_nodes_allowlist_counts_and_an_operator_tag_does_nothing(self):
+        engine = await self.engine(
+            {"1998": {}, "1999": {"operator": "PTR"}},
+            {"1998": [ON_CLUB_LIST], "1999": [ON_PARTNER_LIST]},
+        )
+        found = self.classes(
+            engine,
+            snap("1998", conn("1999", "00:01:00"), conn(ON_PARTNER_LIST, "00:01:00"), conn(APP, "00:01:00")),
+            snap("1999", conn(ON_CLUB_LIST, "00:01:00")),
+        )
+        self.assertEqual(found, {
+            ("1998", "1999"): CLUB,
+            ("1998", ON_PARTNER_LIST): MEMBER,
+            ("1998", APP): VISITOR,
+            ("1999", ON_CLUB_LIST): MEMBER,
+        })
 
 
 class Socket:
