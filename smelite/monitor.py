@@ -217,14 +217,16 @@ class Engine:
         names = {key: value for key, (value, _stamp) in self._echolink.items()}
         rows = dict(self.directory.rows)
         if self.settings.demo:
-            rows = {**demo.DEMO_DIRECTORY, **rows}
+            # Fork feature (hub demo network): the configured demo nodes' names.
+            rows = {**demo.directory(self.settings.monitored_ids()), **rows}
         return describe_node(node, rows, self.settings.overrides, names)
 
     async def start(self) -> None:
         timeout = aiohttp.ClientTimeout(total=20)
         self.http = aiohttp.ClientSession(timeout=timeout)
         if self.settings.demo:
-            self.directory.rows.update(demo.DEMO_DIRECTORY)
+            # Fork feature (hub demo network): the configured demo nodes' names.
+            self.directory.rows.update(demo.directory(self.settings.monitored_ids()))
         else:
             self.directory.load_files()
             try:
@@ -659,6 +661,9 @@ class Engine:
     async def access_change(self, local: str, which: str, remote: str, comment: str, add: bool) -> None:
         command = access.put_command(which, local, remote, comment) if add else access.del_command(which, local, remote)
         if self.settings.demo:
+            # Fork feature (hub demo network): a read-only login refuses list changes.
+            if demo.refuses(local):
+                raise AmiError(demo.command_result(command, local))
             name = access._list(which)
             bucket = self._demo_access.setdefault((name, local), {})
             if add:
@@ -740,7 +745,7 @@ class Engine:
 
     async def run_command(self, command: str, local: str) -> str:
         if self.settings.demo:
-            return demo.command_result(command)
+            return demo.command_result(command, local)
         cfg = self.settings.node_by_id(local)
         if cfg is None:
             raise AmiError("node is not configured")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from . import demo_network
 from .parser import voter_role
 from .stats import Activity
 
@@ -20,12 +21,23 @@ DEMO_DIRECTORY = {
 }
 
 
+# Fork feature (hub demo network): its nodes' names join the demo directory.
+def directory(nodes: list[str]) -> dict[str, dict[str, str]]:
+    """Demo node names; the hub network's join only when its nodes are configured."""
+    if demo_network.NODES.intersection(nodes):
+        return {**DEMO_DIRECTORY, **demo_network.DIRECTORY}
+    return DEMO_DIRECTORY
+
+
 def _phase(now: float) -> int:
     return int(now) % 24
 
 
 def snapshot(node: str, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
+    # Fork feature (hub demo network): its nodes come from demo_network.
+    if node in demo_network.NODES:
+        return demo_network.snapshot(node, now)
     phase = _phase(now)
     if node == "1999":
         return {
@@ -135,5 +147,11 @@ def stats_for(node: str, now: float | None = None) -> Activity:
     return table.get(node, Activity(node, active=False, error="no demo stats", updated=now))
 
 
-def command_result(command: str) -> str:
+# Fork feature (hub demo network): read-only repeater logins refuse commands.
+refuses = demo_network.refuses
+
+
+def command_result(command: str, local: str | None = None) -> str:
+    if demo_network.refuses(local):
+        return demo_network.REFUSED
     return f"OK: demo accepted `{command}`"

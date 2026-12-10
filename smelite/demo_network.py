@@ -1,0 +1,285 @@
+"""A simulated linked network for the hub demo config (``config/hub-demo``).
+
+A hub with two event hubs on its host, three repeaters linked into the hub,
+and a partner repeater that is linked in part of the time. Outside nodes and
+an app client connect to the hub; one event hub has a visitor now and then.
+Traffic follows a one-minute script: RF key-ups that echo across every linked
+node, outside talkers, IDs, and a kerchunk. Every snapshot is a function of
+the clock, so all nodes agree about the same moment.
+
+The repeaters' simulated AMI logins are read-only, so commands sent to them
+are refused the way a real read-only login refuses them.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from typing import Any
+
+from .parser import describe_node
+
+HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
+RIDGE, MESA, CANYON, PARTNER = "1990", "1991", "1992", "1996"
+NODES = frozenset({HUB, EVENT_1, EVENT_2, RIDGE, MESA, CANYON, PARTNER})
+READ_ONLY = frozenset({RIDGE, MESA, CANYON, PARTNER})
+
+PARTNER_HOME = "1985"
+OUTSIDE, MONITOR, APP, EVENT_GUEST, VISITOR = "1981", "1982", "N0APP", "1983", "1984"
+
+# What run_command shows for "Response: Error" with no output, which is what
+# a login without the command privilege gets back.
+REFUSED = "Error: command was rejected"
+
+DIRECTORY = {
+    HUB: {"call": "N0HUB", "desc": "Demo network hub", "location": "Ridge County"},
+    EVENT_1: {"call": "N0HUB", "desc": "Event 1", "location": "Ridge County"},
+    EVENT_2: {"call": "N0HUB", "desc": "Event 2", "location": "Ridge County"},
+    RIDGE: {"call": "N0RDG", "desc": "Ridge Hill 146.640", "location": "Ridge County"},
+    MESA: {"call": "N0MSA", "desc": "Mesa Peak 147.100", "location": "Ridge County"},
+    CANYON: {"call": "N0CYN", "desc": "Canyon Point 448.725", "location": "Ridge County"},
+    PARTNER: {"call": "N0VLY", "desc": "Valley Radio Association 145.290", "location": "Valley Town"},
+    PARTNER_HOME: {"call": "N0VRA", "desc": "Valley Radio Association hub", "location": "Valley Town"},
+    OUTSIDE: {"call": "N0OUT", "desc": "Home station", "location": "Elsewhere"},
+    MONITOR: {"call": "N0MON", "desc": "Listening post", "location": "Far Away"},
+    EVENT_GUEST: {"call": "N0NET", "desc": "Event net control", "location": "Fairgrounds"},
+    VISITOR: {"call": "N0VIS", "desc": "Visiting node", "location": "Out of state"},
+}
+
+IPS = {
+    HUB: "192.0.2.10", RIDGE: "192.0.2.11", MESA: "192.0.2.12", CANYON: "192.0.2.13",
+    PARTNER: "198.51.100.20", PARTNER_HOME: "198.51.100.21", OUTSIDE: "198.51.100.30",
+    MONITOR: "198.51.100.31", APP: "203.0.113.40", EVENT_GUEST: "198.51.100.32", VISITOR: "198.51.100.33",
+}
+
+VARS = {
+    HUB: {"cpu_temp": "44.8", "cpu_load": "0.21", "DISK": "27%"},
+    RIDGE: {"cpu_temp": "52.3", "DISK": "33%"},
+    MESA: {"cpu_temp": "49.0", "DISK": "41%"},
+    CANYON: {"cpu_temp": "55.6", "DISK": "36%"},
+}
+
+TRAFFIC_CYCLE = 60.0
+VISIT_CYCLE = 180.0
+
+
+@dataclass(frozen=True)
+class Link:
+    """``caller`` dialed ``callee``: OUT on the caller's side, IN on the callee's."""
+
+    caller: str
+    callee: str
+    mode: str = "Transceive"
+    # Up only for this part of each VISIT_CYCLE; None means always up.
+    window: tuple[float, float] | None = None
+
+    def up(self, now: float) -> bool:
+        """Whether the link is up at ``now``: always, or inside its window of each visit cycle."""
+        if self.window is None:
+            return True
+        start, end = self.window
+        return start <= now % VISIT_CYCLE < end
+
+    def elapsed(self, now: float) -> int:
+        if self.window is None:
+            return int(7200 + now % 86400)
+        return int(now % VISIT_CYCLE - self.window[0])
+
+
+@dataclass(frozen=True)
+class Burst:
+    """One key-up in the traffic script.
+
+    ``rf``: the repeater's receiver keys, and the audio goes out on every link.
+    ``link``: ``source`` (not simulated itself) talks into ``node``'s link.
+    ``id``: the repeater transmits an ID or telemetry; nothing leaves it.
+    """
+
+    start: float
+    seconds: float
+    kind: str
+    node: str
+    source: str = ""
+
+
+LINKS = (
+    Link(RIDGE, HUB),
+    Link(MESA, HUB),
+    Link(CANYON, HUB),
+    Link(HUB, PARTNER, window=(0, 120)),
+    Link(PARTNER, PARTNER_HOME),
+    Link(OUTSIDE, HUB),
+    Link(MONITOR, HUB, mode="Monitor"),
+    Link(APP, HUB),
+    Link(EVENT_GUEST, EVENT_1),
+    Link(VISITOR, EVENT_2, window=(150, 180)),
+)
+
+TRAFFIC = (
+    Burst(2, 5, "rf", RIDGE),
+    Burst(10, 1.1, "rf", MESA),  # a kerchunk
+    Burst(15, 8, "link", HUB, OUTSIDE),
+    Burst(26, 3, "id", CANYON),
+    Burst(32, 4, "link", HUB, APP),
+    Burst(37, 4, "link", EVENT_2, VISITOR),  # only heard while the visitor is there
+    Burst(40, 4, "rf", CANYON),
+    Burst(43, 3, "rf", MESA),  # overlaps Canyon Point: two talkers at once
+    Burst(47, 3, "link", EVENT_1, EVENT_GUEST),
+    Burst(52, 3, "rf", PARTNER),  # reaches the hub only while the partner is linked
+    Burst(57, 2, "id", RIDGE),
+)
+
+
+def refuses(node: str | None) -> bool:
+    """True when the node's simulated AMI login is read-only."""
+    return node in READ_ONLY
+
+
+def links_at(now: float) -> list[Link]:
+    return [link for link in LINKS if link.up(now)]
+
+
+def _neighbors(node: str, links: list[Link]) -> list[str]:
+    found = []
+    for link in links:
+        if link.caller == node:
+            found.append(link.callee)
+        elif link.callee == node:
+            found.append(link.caller)
+    return found
+
+
+@dataclass
+class _Effect:
+    rx: set[str]
+    tx: set[str]
+    telemetry: set[str]
+    keyed: set[tuple[str, str]]  # (node, the link its audio arrives on)
+
+
+def _spread(burst: Burst, at: float) -> _Effect:
+    """What one burst keys across the network, with the links up at ``at``."""
+    effect = _Effect(set(), set(), set(), set())
+    links = links_at(at)
+    if burst.kind == "id":
+        effect.tx.add(burst.node)
+        effect.telemetry.add(burst.node)
+        return effect
+    if burst.kind == "rf":
+        effect.rx.add(burst.node)
+        effect.tx.add(burst.node)
+        queue = deque([(burst.node, "")])
+    else:
+        if burst.source not in _neighbors(burst.node, links):
+            return effect
+        effect.keyed.add((burst.node, burst.source))
+        effect.tx.add(burst.node)
+        queue = deque([(burst.node, burst.source)])
+    seen = {burst.node, burst.source}
+    # app_rpt relays a link's audio to every other link; outside nodes are not simulated past one hop.
+    while queue:
+        here, came_from = queue.popleft()
+        for there in _neighbors(here, links):
+            if there == came_from:
+                continue
+            effect.keyed.add((there, here))
+            if there in NODES and there not in seen:
+                seen.add(there)
+                effect.tx.add(there)
+                queue.append((there, here))
+    return effect
+
+
+def _bursts(now: float) -> list[tuple[float, float, Burst]]:
+    """Each burst that started in the last two cycles, as (start, end, burst)."""
+    base = now - now % TRAFFIC_CYCLE
+    found = []
+    for cycle in (base - 2 * TRAFFIC_CYCLE, base - TRAFFIC_CYCLE, base):
+        for burst in TRAFFIC:
+            start = cycle + burst.start
+            if start <= now:
+                found.append((start, start + burst.seconds, burst))
+    return found
+
+
+def snapshot(node: str, now: float) -> dict[str, Any]:
+    rx = tx = telemetry = False
+    keyed: set[str] = set()
+    since_key: dict[str, float] = {}
+    since_unkey: dict[str, float] = {}
+    for start, end, burst in _bursts(now):
+        effect = _spread(burst, start)
+        live = now < end
+        if live:
+            rx = rx or node in effect.rx
+            tx = tx or node in effect.tx
+            telemetry = telemetry or node in effect.telemetry
+        for owner, source in effect.keyed:
+            if owner != node:
+                continue
+            since_key[source] = min(since_key.get(source, now - start), now - start)
+            if live:
+                keyed.add(source)
+            else:
+                since_unkey[source] = min(since_unkey.get(source, now - end), now - end)
+    conns = []
+    for link in links_at(now):
+        if node not in (link.caller, link.callee):
+            continue
+        other = link.callee if link.caller == node else link.caller
+        up_for = link.elapsed(now)
+        conns.append({
+            "node": other,
+            "desc": describe_node(other, DIRECTORY),
+            "ip": IPS.get(other),
+            "reconnects": 0,
+            "direction": "OUT" if link.caller == node else "IN",
+            "elapsed": _hms(up_for),
+            "state": "ESTABLISHED",
+            "mode": link.mode,
+            "ptt": other in keyed,
+            "since_key": _heard(since_key.get(other), up_for),
+            "since_unkey": _heard(since_unkey.get(other), up_for),
+        })
+    # Most recently keyed first, as the AMI parser orders them.
+    conns.sort(key=lambda row: (1, 0, row["node"]) if row["since_key"] < 0 else (0, row["since_key"], row["node"]))
+    remote = next((row["node"] for row in conns if row["ptt"]), None)
+    return {
+        "node": node,
+        "desc": describe_node(node, DIRECTORY),
+        "rx_keyed": rx,
+        "tx_keyed": tx,
+        "tx_extra": telemetry,
+        "remote_keyed": remote is not None,
+        "remote_keyed_node": remote,
+        "uptime": 86400 + int(now) % 40000,
+        "vars": dict(VARS.get(node, {})),
+        "conns": conns,
+        "direct": len(conns),
+        "linked": _reachable(node, links_at(now)),
+        "online": True,
+        "error": None,
+    }
+
+
+def _reachable(node: str, links: list[Link]) -> int:
+    seen = {node}
+    queue = deque([node])
+    while queue:
+        here = queue.popleft()
+        for there in _neighbors(here, links):
+            if there not in seen:
+                seen.add(there)
+                queue.append(there)
+    return len(seen) - 1
+
+
+def _heard(since: float | None, up_for: int) -> float:
+    """A link timer, or -1 (never) when the key-up came before the link was made."""
+    if since is None or since > up_for:
+        return -1
+    return round(since, 1)
+
+
+def _hms(seconds: int) -> str:
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"

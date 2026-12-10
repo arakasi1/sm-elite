@@ -21,3 +21,10 @@ This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork
 - CPU temperature, uptime, load and disk leave the cards. The health pill at the top of the page shows them for the SM-Elite machine: hover for the figures, click or tap to open them. It turns amber, then red, past set limits (65 °C and 75 °C; load of 1 and 2 per core; disk 80% and 90%). The Display settings for the old CPU, load and disk lines are gone.
 
 See [Node status block](node-status.md) for the limits.
+
+## Hub demo network
+
+A second demo config, `config/hub-demo/smelite.ini`, simulates a linked network for checking the hub and repeater layout without touching a live site: a hub with two event hubs on its host, three repeaters linked into it, a partner repeater that links in part of the time, outside nodes and an app client, and a one-minute traffic script with RF key-ups that echo across every linked node, IDs and a kerchunk. The repeaters' simulated AMI logins are read-only, so the demo refuses commands sent to them.
+
+- **Turn it on:** `python3 -m smelite --config config/hub-demo/smelite.ini` (add `--port` to run it beside the stock demo). Details in [Development](development.md#the-hub-demo).
+- **Settings:** none. The stock demo (`config/smelite.ini`, nodes 1998 and 1999) is unchanged and stays the default.

@@ -4,6 +4,7 @@ __pycache__/
 data/*.db
 data/*.txt
 data/*.json
+data/hub-demo/
 .pytest_cache/
 dist/
 debian/sm-elite/

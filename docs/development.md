@@ -10,6 +10,28 @@ Open http://127.0.0.1:8420/ . The shipped config is in demo mode, so the page ru
 
 Requires Python 3.11 or newer and aiohttp (`apt install python3-aiohttp` on Debian).
 
+### The hub demo
+
+A second demo config simulates a linked network, for checking the hub and repeater layout:
+
+```bash
+python3 -m smelite --config config/hub-demo/smelite.ini
+```
+
+It has seven nodes with made-up names and private numbers:
+
+| Node | Name | What it is |
+| --- | --- | --- |
+| 1993 | Hub | The hub. Outside nodes, a monitoring node and an app client (Direct client) connect to it |
+| 1994 | Event 1 | An event hub on the hub's host (`multinodes`), with one outside node connected |
+| 1995 | Event 2 | An event hub that is empty except for a visitor for 30 s every 3 minutes |
+| 1990, 1991, 1992 | Ridge Hill, Mesa Peak, Canyon Point | Repeaters linked into the hub |
+| 1996 | Valley | A partner repeater (tag VRA), linked into the hub for 2 minutes of every 3, and always to its own home hub |
+
+Traffic follows a one-minute script: RF key-ups on the repeaters that echo across every linked node, outside talkers and the app client on the hub, IDs, a talker in each event hub, a kerchunk of about 1 s, and two repeaters keyed at once. The repeaters have read-only AMI logins in the simulation, so commands sent to them fail with `Error: command was rejected`, as on a real site whose repeater logins are read-only. Commands to the hub and event hubs are accepted, but in either demo they don't change the links.
+
+It keeps its users and history in `data/hub-demo/`, apart from the stock demo's. Run it on another port with `--port` to keep both open.
+
 ## Tests
 
 ```bash
