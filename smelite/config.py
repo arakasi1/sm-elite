@@ -114,6 +114,8 @@ class Settings:
     timezone: str = ""
     # Fork feature (stats page): auto = on for sites with node roles.
     stats_page: str = "auto"
+    # Fork feature (air time): how often each repeater's TX time is read from app_rpt.
+    nodestat_seconds: float = 5.0
     # Fork feature (connection history): off, since it stores visitors' IP addresses.
     sessions_enabled: bool = False
     sessions_days: int = 90
@@ -209,6 +211,18 @@ def _node_info(entry: configparser.SectionProxy) -> NodeInfo:
         exclusive=exclusive not in {"no", "false", "0"},
         control=_choice(entry, "control", CONTROL_MODES, "direct"),
     )
+
+
+# Fork feature (air time): a positive number of seconds from [history]; else a warning and the default.
+def _seconds(history: configparser.SectionProxy | dict[str, str], key: str, default: float) -> float:
+    try:
+        value = float(history.get(key, default))
+    except ValueError:
+        value = math.nan
+    if math.isfinite(value) and value > 0:
+        return value
+    log.warning("[history] %s %r is not usable; using %.0f s", key, history.get(key), default)
+    return default
 
 
 def _load_nodes(path: Path) -> tuple[list[NodeConfig], list[GroupConfig]]:
@@ -365,6 +379,8 @@ def load_settings(path: Path) -> Settings:
         settings.timezone = timezone
     except (ZoneInfoNotFoundError, ValueError):
         log.warning("[history] timezone %r is not a known time zone; using the system's", timezone)
+    # Fork feature (air time): seconds between NodeStat reads per repeater.
+    settings.nodestat_seconds = _seconds(history, "nodestat_seconds", settings.nodestat_seconds)
     stats_page = history.get("stats_page", settings.stats_page).strip().lower()
     if stats_page in {"auto", "yes", "no"}:
         settings.stats_page = stats_page

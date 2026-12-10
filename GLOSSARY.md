@@ -29,8 +29,14 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Echo**
 : A key-up on a watched node whose source is another watched node: the same audio relayed. Echoes are stored but never shown as their own row.
 
+**Key-up**
+: A user keying a repeater's receiver on RF, each one, including those app_rpt's kerchunk filter holds back. IDs, telemetry and network audio are not key-ups. SM-Elite sees one only if a poll lands while it lasts, so key-ups shorter than a poll can be missed.
+
+**TX key-up**
+: The transmitter keying, for any reason: local repeat, link audio, IDs, telemetry. app_rpt's `KeyupsToday` counts these, so SM-Elite doesn't show it as key-ups.
+
 **Kerchunk**
-: An RF key-up on a repeater shorter than the kerchunk threshold (1.5 s by default). Counted and tagged, not dropped.
+: An RF key-up on a repeater shorter than the kerchunk threshold (1.5 s by default). Counted and tagged, not dropped. Not app_rpt's "kerchunks" (`KerchunksToday`), which counts local overs of any length that reach a courtesy tone.
 
 **Visitor**
 : The session class for everyone who is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
@@ -44,8 +50,8 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Move**
 : Put a repeater or a partner hub into a hub (or onto an outside node), replacing its current hub link: connect the new one, confirm it, then drop the old one.
 
-**Talk time / TX time**
-: Talk time is how long a repeater's receiver was keyed by RF. TX time is how long it transmitted for any reason, network audio and IDs included.
+**Talk time / Air time**
+: Talk time is how long a repeater's receiver was keyed by RF. Air time (also TX time) is how long it transmitted for any reason, network audio and IDs included; on repeaters it is app_rpt's own `TxTimeToday`.
 
 **Exclusive**
 : A repeater and partner hub setting (`exclusive = yes`, the default): the node sits in at most one hub, so Move replaces its link. With `no` it may sit in several hubs, and Move adds one.

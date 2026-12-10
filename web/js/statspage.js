@@ -1,6 +1,6 @@
 // Fork feature (stats page). A Stats button in the header opens a day, week,
 // month or year of the daily totals: per repeater key-ups (kerchunks stacked),
-// talk time and TX time; per hub transmissions, talk time, sessions by class
+// talk time and air time; per hub transmissions, talk time, sessions by class
 // and the busiest outside talkers. "Compare" sets each figure beside the same
 // stretch of the period before. On for sites with node roles, or with
 // [history] stats_page = yes; the button stays hidden otherwise.
@@ -375,7 +375,7 @@ function statsPageNodes(title, ids, data) {
       (totals) => [[totals.kerchunks || 0, "stats-part"], [(totals.keyups || 0) - (totals.kerchunks || 0), "stats-main"]], statsPageCount),
     statsPageRows("Talk time (receiver keyed by RF)", ids, data, (totals) => totals.talk_seconds || 0,
       (totals) => [[totals.talk_seconds || 0, "stats-main"]], lengthLabel),
-    statsPageRows("TX time (transmitter on, network audio and IDs included)", ids, data, (totals) => totals.tx_seconds || 0,
+    statsPageRows("Air time (transmitter on, network audio and IDs included)", ids, data, (totals) => totals.tx_seconds || 0,
       (totals) => [[totals.tx_seconds || 0, "stats-main"]], lengthLabel),
   );
   if (data.period === "day") return section;

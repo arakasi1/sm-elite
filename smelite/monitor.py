@@ -20,6 +20,7 @@ from typing import Any
 import aiohttp
 
 from . import access, demo
+from .airtime import AirTimeReader  # Fork feature (air time)
 from .actions import DONE, FAILED, REFUSED, ActionLog
 from .commands import action_command, check_command, refuses_advanced
 from .schedule import ACTIONS, Job, ScheduleStore, due_minutes
@@ -272,6 +273,11 @@ class Engine:
         self.totals = totals
         self.daily = self._daily(totals)
         self._flushed_at = 0.0
+        # Fork feature (air time): repeaters' TX time from app_rpt, read beside the polls.
+        self.air_time = None if self.daily is None else AirTimeReader(
+            self.daily.observe_air,
+            demo=(lambda node, when: demo.demo_network.nodestat(node, when, self.daily.tz)) if settings.demo else None,
+        )
         self.session_store = sessions
         self.sessions = self._session_tracker(sessions) if settings.sessions_enabled else None
         self._allowlists: dict[str, set[str]] = {}
@@ -335,6 +341,8 @@ class Engine:
         return DailyTotals(
             store, self.settings.display_order(), self.network.hubs, tz, self.settings.kerchunk_seconds,
             repeaters=list(self.network.repeaters) if self.network.active else None,
+            # Fork feature (air time): repeaters' TX time comes from app_rpt.
+            air_nodes=list(self.network.repeaters),
         )
 
     async def start(self) -> None:
@@ -381,6 +389,9 @@ class Engine:
             task.cancel()
         await asyncio.gather(*self._tasks, *waiting, return_exceptions=True)
         await self.pool.close()
+        # Fork feature (air time): stop NodeStat reads before the totals are saved.
+        if self.air_time is not None:
+            await self.air_time.close()
         if self.http is not None:
             await self.http.close()
         # Fork feature (daily totals): save the TX time measured so far.
@@ -493,6 +504,8 @@ class Engine:
             if self.network.active and node_id in self.network.nodes():
                 await self.hub.publish_network_view(self.network.live_view(time.time()))
             await self._record(snapshot)
+            # Fork feature (air time): app_rpt's TX time, every nodestat_seconds.
+            self._read_air_time(snapshot)
             # Fork feature (connection history).
             self._track_sessions(snapshot)
             if cfg is not None and node_id == cfg.node and node_id in watched:
@@ -561,6 +574,16 @@ class Engine:
             log.warning("daily totals: could not save transmitter time: %s", exc)
             return
         await self._publish_today(now)
+
+    # Fork feature (air time): start a repeater's NodeStat read when due (airtime.AirTimeReader); never waits.
+    def _read_air_time(self, snapshot: dict) -> None:
+        node_id = str(snapshot.get("node"))
+        if self.air_time is None or not self._recording() or node_id not in self.network.repeaters:
+            return
+        if snapshot.get("online"):
+            cfg = self.settings.node_by_id(node_id)
+            login = cfg.ami() if cfg is not None else None
+            self.air_time.ask(node_id, login, time.time(), self.settings.nodestat_seconds)
 
     async def rebuild_totals(self) -> None:
         """Recount today from Last heard: at startup, and after a settings restore."""

@@ -5,11 +5,16 @@ The **Stats** button at the top of the page opens a day, week, month or year of 
 ## What it shows
 
 - **Day, Week, Month, Year** pick the period; the arrows step to the one before or after. Weeks run Monday to Sunday, and days midnight to midnight in `[history] timezone`.
-- **Repeaters** (every node, on a site without roles): key-ups on the node's own receiver with the kerchunks among them stacked at the start of the bar, talk time, and TX time, one bar per repeater on one scale. For a week or a month, each repeater also gets its key-ups by day (by month for a year), on a scale shared by all of them. Days still to come are hatched.
+- **Repeaters** (every node, on a site without roles): key-ups on the node's own receiver with the kerchunks among them stacked at the start of the bar, talk time, and air time (how long the transmitter was on, for any reason), one bar per repeater on one scale. For a week or a month, each repeater also gets its key-ups by day (by month for a year), on a scale shared by all of them. Days still to come are hatched.
 - **Hubs**: the transmissions each hub heard directly and their length, the number of different outside nodes heard on the busiest day, transmissions by day, sessions by class, and the busiest outside talkers.
 - **Compare with the previous period** puts the period before beside each figure ("was 64 · −17%") and as a tick on each bar. While a period is still running, it is compared with the same stretch of the one before: this week to Thursday with last week to Thursday, 1-10 December with 1-10 November, this year to date with last year to the same date. A finished period is compared with the whole one before. The choice is remembered in the browser.
 
 Everything comes from the daily totals, so a year costs a few hundred stored rows, never a scan of Last heard.
+
+## How exact the counts are
+
+- **Air time** on repeaters is app_rpt's own count of transmitter time (`TxTimeToday`), read every `nodestat_seconds`, so it matches app_rpt to within one read. On other nodes, and on a repeater whose AMI login refuses `NodeStat`, it is measured from polls, as before (see [daily totals](last-heard.md#daily-totals)). It is the same `tx_seconds` count as before: only where it comes from changed, so earlier days keep their polled figures.
+- **Key-ups and kerchunks** on a repeater's receiver are counted from polls. A key-up shorter than the time between two polls (0.4 s on repeaters) can fall between them and be missed, so these counts can be a little low, kerchunks most of all. app_rpt's own "key-ups" and "kerchunks" count other things (transmitter key-ups, and overs that reach a courtesy tone), so they aren't shown here; see the [glossary](../GLOSSARY.md).
 
 ## Sessions and talkers
 
@@ -25,6 +30,7 @@ Sessions by class and the busiest outside talkers come from [connection history]
 | `[history]` key | Default | Meaning |
 | --- | --- | --- |
 | `stats_page` | `auto` | `auto`: the Stats button shows on sites with node roles. `yes`: show it on any site. `no`: never. |
+| `nodestat_seconds` | `5` | How often each repeater's air time is read from app_rpt |
 
 ## API
 

@@ -29,7 +29,7 @@ Every key-up is kept, however short. A key-up on a node's own receiver shorter t
 
 ## Polling
 
-The local receiver has no timer in AllStar, so SM-Elite only sees it keyed at a poll. Nodes with `role = repeater` are polled every 0.4 s, the fastest SM-Elite polls, whatever their `pollinterval`. SM-Elite polls all its nodes in one cycle that runs as often as its fastest node needs, so while a repeater is polled, every node is polled every 0.4 s. Sites without repeaters keep their `pollinterval` (0.4 s at the fastest, 1 s by default).
+The local receiver has no timer in AllStar, so SM-Elite only sees it keyed at a poll. A key-up shorter than the time between two polls can fall between them and be missed, so the key-up and kerchunk counts can come out a little low; link key-ups are exact, since app_rpt keeps a timer for each link. Nodes with `role = repeater` are polled every 0.4 s, the fastest SM-Elite polls, whatever their `pollinterval`. SM-Elite polls all its nodes in one cycle that runs as often as its fastest node needs, so while a repeater is polled, every node is polled every 0.4 s. Sites without repeaters keep their `pollinterval` (0.4 s at the fastest, 1 s by default).
 
 ## Daily totals
 
@@ -40,7 +40,7 @@ SM-Elite also counts what Last heard records, per day, in `totals.db` in the dat
 | `keyups` | every node | Key-ups on the node's own receiver |
 | `kerchunks` | every node (with roles, repeaters) | Those key-ups shorter than `kerchunk_seconds` (they are in `keyups` too), by the same rule as [Last heard](#kerchunks) |
 | `talk_seconds` | every node | The length of those key-ups: talk time |
-| `tx_seconds` | every node | How long the node's transmitter was keyed for any reason (repeating, network audio, IDs, telemetry): TX time |
+| `tx_seconds` | every node | How long the node's transmitter was keyed for any reason (repeating, network audio, IDs, telemetry): air time, also called TX time |
 | `transmissions` | hubs | Transmissions the hub heard directly (see [one row per transmission](#one-row-per-transmission)), kerchunks included |
 | `transmission_seconds` | hubs | Their total length |
 | `outside_talkers` | hubs | How many different outside nodes started a transmission the hub heard that day (only the count is kept) |
@@ -48,16 +48,18 @@ SM-Elite also counts what Last heard records, per day, in `totals.db` in the dat
 Hub counts need [node roles](configuration.md#node-roles-labels-and-operators); without them, each node gets its own counts and there are no hub counts.
 
 - **Days** run from midnight to midnight in `[history] timezone` (blank: the system's zone), and are 23 or 25 hours on daylight saving days. A key-up belongs wholly to the day it started, even if it ran past midnight. TX time is counted as it happens.
-- **TX time** is read from each poll, which says only whether the transmitter is keyed at that moment: time between two polls counts in full when both saw it keyed, and half when one did. It is saved once a minute. Polls more than 5 s apart (an unreadable node, a stalled poll) add nothing.
-- **Restarts:** at startup, today's counts are recounted from Last heard, so they are right after a restart or a crash; TX time is not in Last heard and keeps its saved value. Earlier days are never recounted.
+- **Air time** on nodes with `role = repeater` is app_rpt's own count, `TxTimeToday`, read with `RptStatus` / `NodeStat` every `nodestat_seconds` (5 s by default). The change between two reads is added, so it is exact however short the transmissions were; a read-only AMI login can read it. When the count goes down (Asterisk restarted, or the node passed midnight), the new count is added from 0. The last reading is saved with the totals, so a restart of SM-Elite neither loses nor repeats any. If SM-Elite was stopped across a reset (a reading from an earlier day, or app_rpt's count since it started has gone down), the new count is added from 0 as well.
+- **Other nodes**, and a repeater whose login refuses `NodeStat` or doesn't answer it, get air time from each poll, which says only whether the transmitter is keyed at that moment: time between two polls counts in full when both saw it keyed, and half when one did. Polls more than 5 s apart (an unreadable node, a stalled poll) add nothing. A repeater goes back to this when `NodeStat` fails, and is asked again a minute later. Air time is saved once a minute either way.
+- **Restarts:** at startup, today's counts are recounted from Last heard, so they are right after a restart or a crash; air time is not in Last heard and keeps its saved value. Earlier days are never recounted.
 - With node roles, each repeater tile shows today's key-ups, kerchunks and talk time, and each hub card today's transmissions and talk time.
 - The [Stats](stats.md) page shows them by day, week, month or year.
 
-To check the counts against app_rpt over a day, run `asterisk -rx "rpt stats 1990"` (with your node number) on the node shortly before midnight and compare it with the day's totals (`/api/totals?nodes=1990`). "TX time today" should be close to `tx_seconds`: both measure the transmitter. "Keyups today" counts the transmitter keying for any reason (network audio and IDs too), so it is higher than `keyups`, which counts only the node's own receiver. "Kerchunks today" uses app_rpt's own rule, not `kerchunk_seconds`. app_rpt resets its counts at midnight on the Asterisk host's clock, so set `timezone` to the same zone, or leave it blank on the same machine.
+To check the counts against app_rpt over a day, run `asterisk -rx "rpt stats 1990"` (with your node number) on the node shortly before midnight and compare it with the day's totals (`/api/totals?nodes=1990`). On a repeater, "TX time today" should match `tx_seconds` to within one read, since that is where it comes from; on other nodes it should be close. "Keyups today" counts the transmitter keying for any reason (network audio and IDs too), so it is higher than `keyups`, which counts only the node's own receiver. "Kerchunks today" uses app_rpt's own rule, not `kerchunk_seconds`. app_rpt resets its counts at midnight on the Asterisk host's clock, so set `timezone` to the same zone, or leave it blank on the same machine.
 
 | `[history]` key | Default | Meaning |
 | --- | --- | --- |
 | `timezone` | blank (the system's) | The time zone days run in, such as `America/Denver` |
+| `nodestat_seconds` | `5` | How often each repeater's air time is read from app_rpt (`NodeStat`) |
 | `keep_days` | `90` | How long Last heard entries are kept; the totals are kept forever |
 
 ## API

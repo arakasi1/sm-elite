@@ -12,6 +12,7 @@ the clock, so all nodes agree about the same moment.
 The repeaters' simulated AMI logins are read-only, so commands sent to them
 are refused the way a real read-only login refuses them. Link commands the hub
 accepts change a ``LiveLinks`` (one per Engine), so a Move shows on the page.
+Each node answers ``NodeStat`` with the TX time the script gives it (air time).
 """
 
 from __future__ import annotations
@@ -19,8 +20,11 @@ from __future__ import annotations
 import re
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
+from functools import cache
 from typing import Any
 
+from .airtime import format_duration
 from .parser import describe_node
 
 HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
@@ -328,6 +332,64 @@ def snapshot(node: str, now: float, links: LiveLinks | None = None) -> dict[str,
         "online": True,
         "error": None,
     }
+
+
+# When the demo's app_rpt "started", for TxTimeSinceSystemInitialization: fixed, so it never drops.
+STARTED = datetime(2026, 1, 1).timestamp()
+
+
+@cache
+def _tx_spans(node: str) -> tuple[tuple[float, float], ...]:
+    """When ``node``'s transmitter is keyed in one VISIT_CYCLE by the script's links, merged."""
+    spans = []
+    for base in range(0, int(VISIT_CYCLE), int(TRAFFIC_CYCLE)):
+        for burst in TRAFFIC:
+            start = base + burst.start
+            if node in _spread(burst, start).tx:
+                spans.append((start, start + burst.seconds))
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+def _tx_until(node: str, when: float) -> tuple[float, int]:
+    """TX seconds and key-ups from the epoch to ``when``, by whole visit cycles plus the part one."""
+    spans = _tx_spans(node)
+    cycles, into = divmod(when, VISIT_CYCLE)
+    seconds = cycles * sum(end - start for start, end in spans)
+    seconds += sum(max(0.0, min(end, into) - start) for start, end in spans)
+    keyups = int(cycles) * len(spans) + sum(1 for start, _end in spans if start <= into)
+    return seconds, keyups
+
+
+def nodestat(node: str, now: float, tz: tzinfo | None = None) -> str:
+    """``node``'s NodeStat reply at ``now``: TX time from the script, today in ``tz`` and since STARTED.
+
+    Link commands don't change it; the counts follow the script's links.
+    """
+    if node not in NODES:
+        return "Response: Error\r\nMessage: RptStatus unknown or missing node\r\n\r\n"
+    day = datetime.fromtimestamp(now, tz)
+    midnight = datetime(day.year, day.month, day.day, tzinfo=tz).timestamp()
+    total, keyups = _tx_until(node, now)
+    at_midnight, keyups_before = _tx_until(node, midnight)
+    at_start, keyups_at_start = _tx_until(node, STARTED)
+    lines = {
+        "Response": "Success",
+        "IsRemoteBase": "NO",
+        "NodeState": "0",
+        "SignalOnInput": "NO",
+        "TransmitterKeyed": "NO",
+        "KeyupsToday": keyups - keyups_before,
+        "KeyupsSinceSystemInitialization": keyups - keyups_at_start,
+        "TxTimeToday": format_duration(total - at_midnight),
+        "TxTimeSinceSystemInitialization": format_duration(total - at_start),
+    }
+    return "".join(f"{key}: {value}\r\n" for key, value in lines.items()) + "\r\n"
 
 
 def _reachable(node: str, links: list[Link]) -> int:

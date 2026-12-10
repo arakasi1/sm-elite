@@ -8,6 +8,11 @@ talked. A key-up belongs wholly to the day it started; transmitter time is
 counted as it happens. Days run midnight to midnight in ``[history] timezone``
 (blank: the system's zone).
 
+Transmitter time (air time) is app_rpt's own ``TxTimeToday`` for the nodes in
+``air_nodes`` that answer it (``observe_air``), and is measured from polls for
+the rest (``observe_tx``). The last reading per node is kept in ``airtime``, so
+a restart neither loses nor repeats any.
+
 The ``daily`` table is one row per (day, node, metric), so later features add
 metrics (sessions by class) without a schema change.
 """
@@ -21,6 +26,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .airtime import Reading, TxCounters, counted
 from .network import ECHO_SLACK, is_kerchunk, transmissions
 from .store import SQLiteStore
 
@@ -72,7 +78,14 @@ def _value(metric: str, value: float) -> float | int:
     return int(round(value)) if metric in COUNTS else round(value, 1)
 
 
+_ADD = (
+    "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)"
+    " ON CONFLICT (day, node, metric) DO UPDATE SET value = value + excluded.value"
+)
+
+
 class TotalsStore(SQLiteStore):
+    # Backups from before air time have no airtime table; _init adds it after a restore.
     tables = ("daily",)
 
     def _init(self) -> None:
@@ -85,18 +98,44 @@ class TotalsStore(SQLiteStore):
                 value REAL NOT NULL DEFAULT 0,
                 PRIMARY KEY (day, node, metric)
             );
+            CREATE TABLE IF NOT EXISTS airtime (
+                node TEXT PRIMARY KEY,
+                today REAL NOT NULL,
+                since_start REAL NOT NULL,
+                read_at REAL NOT NULL
+            );
             """
         )
         self._db.commit()
 
     def add(self, amounts: Mapping[tuple[str, str, str], float]) -> None:
         """Add to (day, node, metric) values."""
-        self._db.executemany(
-            "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT (day, node, metric) DO UPDATE SET value = value + excluded.value",
-            [(*key, amount) for key, amount in amounts.items() if amount],
-        )
+        self._db.executemany(_ADD, [(*key, amount) for key, amount in amounts.items() if amount])
         self._db.commit()
+
+    def readings(self, nodes: Iterable[str]) -> dict[str, Reading]:
+        """The last saved app_rpt reading of each of ``nodes`` that has one."""
+        wanted = set(nodes)
+        return {
+            row["node"]: Reading(TxCounters(row["today"], row["since_start"]), row["read_at"])
+            for row in self._db.execute("SELECT node, today, since_start, read_at FROM airtime")
+            if row["node"] in wanted
+        }
+
+    def save_air(
+        self,
+        amounts: Mapping[tuple[str, str, str], float],
+        readings: Mapping[str, Reading],
+        forget: Iterable[str],
+    ) -> None:
+        """Add air time and save the readings it was counted to, together, so neither is ever saved alone."""
+        with self._db:
+            self._db.executemany(_ADD, [(*key, amount) for key, amount in amounts.items() if amount])
+            self._db.executemany(
+                "INSERT OR REPLACE INTO airtime (node, today, since_start, read_at) VALUES (?, ?, ?, ?)",
+                [(node, *reading.counters, reading.read_at) for node, reading in readings.items()],
+            )
+            self._db.executemany("DELETE FROM airtime WHERE node = ?", [(node,) for node in forget])
 
     def raise_to(self, values: Mapping[tuple[str, str, str], float]) -> None:
         """Set (day, node, metric) values that only grow, keeping a higher stored one."""
@@ -133,6 +172,7 @@ class DailyTotals:
     ``watched`` is every node we watch, ``hubs`` the ones with ``role = hub``
     (empty without roles, so no hub totals are kept), and ``repeaters`` the
     ones whose key-ups can be kerchunks (None without roles: any node's).
+    ``air_nodes`` are the nodes whose TX time is read from app_rpt when they answer.
     """
 
     def __init__(
@@ -143,6 +183,7 @@ class DailyTotals:
         tz: tzinfo | None,
         kerchunk_seconds: float,
         repeaters: Sequence[str] | None = None,
+        air_nodes: Sequence[str] = (),
     ):
         self.store = store
         self.watched = list(watched)
@@ -154,6 +195,21 @@ class DailyTotals:
         self._talkers: dict[tuple[str, str], set[str]] = {}
         self._tx_seen: dict[str, tuple[bool, float]] = {}
         self._tx_pending: dict[tuple[str, str, str], float] = defaultdict(float)
+        self.air_nodes = set(air_nodes)
+        # Each node's last app_rpt reading. Polling measures TX time only for nodes without one;
+        # the TX time counted from readings, and the readings changed or forgotten since the
+        # last flush, are saved together.
+        self._readings: dict[str, Reading] = {}
+        self._read_pending: dict[tuple[str, str, str], float] = defaultdict(float)
+        self._readings_changed: set[str] = set()
+        self._readings_forgotten: set[str] = set()
+        self._load_readings()
+
+    def _load_readings(self) -> None:
+        """Take the saved readings as they are, dropping anything not yet saved."""
+        self._readings = self.store.readings(self.air_nodes) if self.air_nodes else {}
+        self._read_pending = defaultdict(float)
+        self._readings_changed, self._readings_forgotten = set(), set()
 
     def day(self, when: float) -> str:
         """The day (``YYYY-MM-DD`` in the totals' zone) a moment falls on."""
@@ -216,6 +272,8 @@ class DailyTotals:
         self.store.replace_day(day, values, keep=KEPT_ON_REBUILD)
         self._talkers = {key: heard for key, heard in self._talkers.items() if key[0] != day}
         self._talkers.update(seen)
+        # After a restore, air time counts on from the restored readings, which match the restored totals.
+        self._load_readings()
 
     def _transmissions(self, rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
         """``network.transmissions`` over a whole day, a burst of overlapping key-ups at a time.
@@ -259,18 +317,49 @@ class DailyTotals:
             return
         was_keyed, then = before
         gap = now - then
-        if not (was_keyed or keyed) or gap <= 0 or gap > TX_GAP:
+        if not (was_keyed or keyed) or gap <= 0 or gap > TX_GAP or node in self._readings:
             return
         self._tx_pending[(self.day(then), node, "tx_seconds")] += gap * (was_keyed + keyed) / 2
+
+    def observe_air(self, node: str, counters: TxCounters | None, now: float) -> None:
+        """Count app_rpt's TX time from one read (``airtime.parse_nodestat``); it is saved by ``flush``.
+
+        The first reading is only a starting point: polling counted until then.
+        None (refused, garbled, unanswered) forgets the reading, so polling
+        measures the node again until app_rpt answers.
+        """
+        if node not in self.air_nodes:
+            return
+        if counters is None:
+            if self._readings.pop(node, None) is not None:
+                self._readings_forgotten.add(node)
+            self._readings_changed.discard(node)
+            return
+        before = self._readings.get(node)
+        self._readings[node] = Reading(counters, now)
+        self._readings_changed.add(node)
+        self._readings_forgotten.discard(node)
+        if before is None:
+            return
+        then = before.read_at
+        amount = counted(before.counters, counters, now - then, self.day(then) == self.day(now))
+        if amount:
+            self._read_pending[(self.day(now), node, "tx_seconds")] += amount
 
     def flush(self, now: float) -> bool:
         """Save measured transmitter time; True when there was any."""
         pending, self._tx_pending = self._tx_pending, defaultdict(float)
+        air_seconds, self._read_pending = self._read_pending, defaultdict(float)
+        readings = {node: self._readings[node] for node in self._readings_changed if node in self._readings}
+        forget = self._readings_forgotten
+        self._readings_changed, self._readings_forgotten = set(), set()
         # Talkers are only needed for days a key-up can still finish on.
         keep = {self.day(now), self.day(now - 86400)}
         self._talkers = {key: seen for key, seen in self._talkers.items() if key[0] in keep}
+        if air_seconds or readings or forget:
+            self.store.save_air(air_seconds, readings, forget)
         if not pending:
-            return False
+            return bool(air_seconds)
         self.store.add(pending)
         return True
 
