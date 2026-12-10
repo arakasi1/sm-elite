@@ -170,9 +170,9 @@ class DisplayOrderTests(unittest.TestCase):
 class HubDemoRolesTests(unittest.TestCase):
     def test_hub_demo_carries_roles_for_every_network_node(self):
         settings = load_settings(HUB_DEMO)
-        self.assertEqual(settings.display_order(), ["1993", "1994", "1995", "1990", "1991", "1992", "1996"])
-        self.assertEqual([settings.node_info(node).label for node in ("1993", "1994", "1995")],
-                         ["Hub", "Event 1", "Event 2"])
+        self.assertEqual(settings.display_order(), ["1993", "1994", "1995", "1997", "1990", "1991", "1992", "1996"])
+        self.assertEqual([settings.node_info(node).label for node in ("1993", "1994", "1995", "1997")],
+                         ["Hub", "Event 1", "Event 2", "Valley Hub"])
         self.assertEqual({settings.node_info(node).role for node in ("1990", "1991", "1992", "1996")}, {"repeater"})
         self.assertEqual(settings.node_info("1996").operator, "VRA")
 
@@ -213,7 +213,7 @@ class BootstrapTests(BootstrapCase):
         data = await self.boot()
         self.assertTrue(data["network"])
         self.assertEqual([node["id"] for node in data["nodes"]],
-                         ["1993", "1994", "1995", "1990", "1991", "1992", "1996"])
+                         ["1993", "1994", "1995", "1997", "1990", "1991", "1992", "1996"])
         event = next(node for node in data["nodes"] if node["id"] == "1994")
         self.assertEqual((event["role"], event["label"]), ("hub", "Event 1"))
         valley = next(node for node in data["nodes"] if node["id"] == "1996")
@@ -270,7 +270,7 @@ class ScheduleNodeOrderTests(AioHTTPTestCase):
         response = await self.client.get("/api/schedule")
         self.assertEqual(response.status, 200)
         data = await response.json()
-        self.assertEqual(data["nodes"], ["1993", "1994", "1995", "1990", "1991", "1992", "1996"])
+        self.assertEqual(data["nodes"], ["1993", "1994", "1995", "1997", "1990", "1991", "1992", "1996"])
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from smelite.server import VERB_ROUTES, guard
 
 HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
 RIDGE, MESA, CANYON, PARTNER = "1990", "1991", "1992", "1996"
+PARTNER_HUB, PARTNER_STATION = "1997", "1985"
 OUTSIDE, MONITOR = "1981", "1982"
 T0 = 1_800_000_000.0
 
@@ -72,17 +73,18 @@ class DemoLinkCommandTests(unittest.TestCase):
         self.assertIn(CANYON, [conn["node"] for conn in demo.snapshot(HUB, T0)["conns"]])
 
 
-def node(number, role="", label="", control="hub", exclusive=True, **extra):
+def node(number, role="", label="", control="hub", exclusive=True, operator="", **extra):
     return NodeConfig(node=number, host="demo", port=0, user="demo", password="", label=label,
-                      network=NodeInfo(role=role, control=control, exclusive=exclusive), **extra)
+                      network=NodeInfo(role=role, control=control, exclusive=exclusive, operator=operator), **extra)
 
 
-def network(control="hub", exclusive=True):
+def network(control="hub", exclusive=True, partner_exclusive=True):
     """The hub demo's nodes, each with its own login, and the repeaters' control mode."""
     return [
         node(HUB, "hub", "Hub"),
         node(EVENT_1, "hub", "Event 1"),
         node(EVENT_2, "hub", "Event 2"),
+        node(PARTNER_HUB, "hub", "Valley Hub", exclusive=partner_exclusive, operator="VRA"),
         node(RIDGE, "repeater", "Ridge Hill", control),
         node(MESA, "repeater", "Mesa Peak", control),
         node(CANYON, "repeater", "Canyon Point", control, exclusive),
@@ -108,6 +110,7 @@ class VerbCase(AioHTTPTestCase):
         auth = AuthStore(data / "smelite.db")
         auth.create_user("ada", "long-password", "admin")
         auth.create_user("op", "long-password", "operator", [CANYON, EVENT_1])
+        auth.create_user("vra", "long-password", "operator", [PARTNER_HUB])
         auth.create_user("vic", "long-password", "viewer")
         self.log = ActionLog(data / "actions.db")
         self.engine = Engine(settings, auth, NodeDirectory(data / "astdb.txt", data / "asdb.txt", "", 15), None, self.log)
@@ -127,7 +130,7 @@ class VerbCase(AioHTTPTestCase):
             return await answer(command, local)
 
         self.engine.run_command = recorded
-        self.tokens = {name: auth.create_session(auth.get_user(name)) for name in ("ada", "op", "vic")}
+        self.tokens = {name: auth.create_session(auth.get_user(name)) for name in ("ada", "op", "vra", "vic")}
         app = web.Application(middlewares=[guard])
         app["engine"] = self.engine
         for path, handler in VERB_ROUTES.items():
@@ -334,11 +337,11 @@ class HubControlTests(VerbCase):
         await self.post("undo")
         self.assertEqual(set(self.linked(MESA)), {HUB})
 
-    async def test_hub_control_leaves_a_partners_own_links_alone(self):
-        self.links.links = [link for link in self.links.links if link.window is None] + [demo_network.Link(HUB, PARTNER)]
-        await self.post("disconnect", node=PARTNER, confirm=True)
-        self.assertEqual(self.sent, [(HUB, f"rpt cmd {HUB} ilink 11 {PARTNER}")])
-        self.assertEqual(set(self.linked(PARTNER)), {demo_network.PARTNER_HOME})
+    async def test_hub_control_leaves_a_repeaters_outside_links_alone(self):
+        self.links.links = [link for link in self.links.links if link.window is None] + [demo_network.Link(CANYON, OUTSIDE)]
+        await self.post("disconnect", node=CANYON, confirm=True)
+        self.assertEqual(self.sent, [(HUB, f"rpt cmd {HUB} ilink 11 {CANYON}")])
+        self.assertEqual(set(self.linked(CANYON)), {OUTSIDE})
 
     async def test_an_unreadable_repeater_is_moved_from_what_the_hubs_see(self):
         poll = self.engine._poll_node
@@ -431,6 +434,132 @@ class NotExclusiveTests(VerbCase):
         self.assertEqual(set(self.linked(CANYON)), {HUB})
 
 
+class PartnerHubTests(VerbCase):
+    """A partner hub (a hub with an operator tag) joins, leaves and visits like a repeater moves."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # Out of the demo's join window, whatever the clock says; join() puts it in.
+        self.links.links = [link for link in self.links.links if link.window is None]
+
+    def join(self, hub=HUB):
+        self.links.links.append(demo_network.Link(PARTNER_HUB, hub))
+
+    def partner_hub_links(self):
+        return set(self.linked(PARTNER_HUB))
+
+    async def test_adding_the_partner_hub_to_a_club_hub_joins_it_from_its_own_login(self):
+        status, data = await self.post("add", node=HUB, target=PARTNER_HUB)
+        self.assertEqual((status, data["ok"], data["message"]), (200, True, "Added Valley Hub to Hub"), data)
+        self.assertEqual(self.sent, [(PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 13 {HUB}")])
+        self.assertEqual(self.linked(HUB)[PARTNER_HUB], "ESTABLISHED")
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION, HUB})
+        # Logged as the Move it became, as for a repeater added to a hub.
+        self.assertEqual(self.entries(), [("ada", "add to hub", PARTNER_HUB, HUB, "done")])
+        await self.post("undo")
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION})
+
+    async def test_adding_a_club_hub_on_the_partner_hubs_card_joins_it_too(self):
+        status, data = await self.post("add", node=PARTNER_HUB, target=HUB)
+        self.assertEqual((status, data["message"]), (200, "Added Valley Hub to Hub"), data)
+        self.assertEqual(self.sent, [(PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 13 {HUB}")])
+
+    async def test_removing_the_partner_hub_from_the_club_hub_does_not_ask(self):
+        self.join()
+        status, data = await self.post("remove", node=HUB, target=PARTNER_HUB)
+        self.assertEqual((status, data["ok"]), (200, True), data)
+        self.assertEqual(self.sent, [(HUB, f"rpt cmd {HUB} ilink 11 {PARTNER_HUB}")])
+        # Its repeater stays in it: dropping the join strands nothing.
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION})
+        await self.post("undo")
+        self.assertIn(HUB, self.partner_hub_links())
+
+    async def test_moving_the_partner_hub_onto_an_outside_node_leaves_the_club_hub_only(self):
+        self.join()
+        status, data = await self.post("move", node=PARTNER_HUB, target=OUTSIDE)
+        self.assertEqual((status, data["ok"], data["message"]), (200, True, f"Moved Valley Hub to {OUTSIDE}"), data)
+        self.assertEqual(self.sent, [
+            (PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 13 {OUTSIDE}"),
+            (PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 11 {HUB}"),
+        ])
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION, OUTSIDE})
+        self.sent.clear()
+        status, data = await self.post("undo")
+        self.assertEqual((status, data["ok"]), (200, True), data)
+        self.assertEqual(self.sent, [
+            (PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 13 {HUB}"),
+            (PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 11 {OUTSIDE}"),
+        ])
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION, HUB})
+
+    async def test_moving_it_between_club_hubs_replaces_the_join(self):
+        self.join()
+        status, data = await self.post("move", node=PARTNER_HUB, target=EVENT_1)
+        self.assertEqual((status, data["message"]), (200, "Moved Valley Hub to Event 1"), data)
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION, EVENT_1})
+
+    async def test_moving_it_back_to_the_club_hub_leaves_the_outside_node(self):
+        await self.post("move", node=PARTNER_HUB, target=OUTSIDE)
+        status, data = await self.post("move", node=PARTNER_HUB, target=HUB)
+        self.assertEqual((status, data["ok"]), (200, True), data)
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION, OUTSIDE, HUB})
+
+    async def test_undo_is_refused_once_someone_else_has_moved_the_partner_hub(self):
+        self.join()
+        await self.post("move", node=PARTNER_HUB, target=OUTSIDE)
+        demo.command_result(f"rpt cmd {PARTNER_HUB} ilink 13 {EVENT_2}", PARTNER_HUB, self.links)
+        await asyncio.sleep(0.4)
+        self.sent.clear()
+        status, data = await self.post("undo")
+        self.assertEqual(status, 400)
+        self.assertIn("Valley Hub has changed since (now in Event 2)", data["error"])
+        self.assertEqual(self.sent, [])
+
+    async def test_bad_partner_hub_targets_are_refused(self):
+        for target in (PARTNER_HUB, PARTNER, PARTNER_STATION):  # itself, a repeater, already linked
+            status, _ = await self.post("move", node=PARTNER_HUB, target=target)
+            self.assertEqual(status, 400, target)
+        self.assertEqual(self.sent, [])
+
+    async def test_a_viewer_is_refused(self):
+        status, _ = await self.post("move", user="vic", node=PARTNER_HUB, target=OUTSIDE)
+        self.assertEqual(status, 401)
+        self.assertEqual(self.sent, [])
+
+    async def test_an_operator_needs_every_node_the_change_touches(self):
+        # op controls Canyon Point and Event 1, not the partner hub.
+        status, _ = await self.post("add", user="op", node=EVENT_1, target=PARTNER_HUB)
+        self.assertEqual(status, 403)
+        # vra controls the partner hub only: not the club hub it would join or leave.
+        status, _ = await self.post("add", user="vra", node=PARTNER_HUB, target=HUB)
+        self.assertEqual(status, 403)
+        self.join()
+        status, _ = await self.post("move", user="vra", node=PARTNER_HUB, target=OUTSIDE)
+        self.assertEqual(status, 403)
+        status, _ = await self.post("remove", user="vra", node=HUB, target=PARTNER_HUB)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.sent, [])
+
+    async def test_an_operator_may_take_their_own_partner_hub_visiting(self):
+        status, data = await self.post("move", user="vra", node=PARTNER_HUB, target=OUTSIDE)
+        self.assertEqual((status, data["ok"]), (200, True), data)
+        status, data = await self.post("undo", user="vra")
+        self.assertEqual((status, data["ok"]), (200, True), data)
+        self.assertEqual(self.partner_hub_links(), {PARTNER, PARTNER_STATION})
+
+
+class NotExclusivePartnerHubTests(VerbCase):
+    """A partner hub with exclusive = no joins another hub beside the one it is in."""
+
+    nodes = network(partner_exclusive=False)
+
+    async def test_move_adds_and_keeps_the_join(self):
+        self.links.links = [link for link in self.links.links if link.window is None] + [demo_network.Link(PARTNER_HUB, HUB)]
+        status, data = await self.post("move", node=PARTNER_HUB, target=EVENT_1)
+        self.assertEqual((status, data["message"]), (200, "Added Valley Hub to Event 1"), data)
+        self.assertEqual(self.sent, [(PARTNER_HUB, f"rpt cmd {PARTNER_HUB} ilink 13 {EVENT_1}")])
+
+
 class NoRolesTests(VerbCase):
     """A site with no roles has no verbs."""
 
@@ -441,6 +570,12 @@ class NoRolesTests(VerbCase):
             status, _ = await self.post(verb, node="1998", target="2000", confirm=True)
             self.assertEqual(status, 404, verb)
         self.assertEqual(self.sent, [])
+
+
+class OperatorTagWithoutRolesTests(NoRolesTests):
+    """An operator tag on a node with no role does nothing: still no verbs."""
+
+    nodes = [node("1998", operator="VRA"), node("1999")]
 
 
 if __name__ == "__main__":

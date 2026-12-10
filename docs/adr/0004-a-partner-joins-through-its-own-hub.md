@@ -16,10 +16,19 @@ A partner is a group that owns its own repeater and joins the club's network par
 
 Two edge cases settled when building the classes (#45), not in the decision itself: a site with roles but no hubs reads every node's allowlist except a partner's, and a site with no roles reads every node's, as before (an `operator` tag on a node with no role does nothing).
 
+How the manager verbs treat a partner hub, settled when building the join (#46):
+
+- **A partner hub moves like a repeater.** Move on its card replaces its links to other hubs with a link to the hub or outside node picked, and leaves its repeater and any outside nodes linked. Add on a club hub's card with the partner hub, or on the partner hub's card with a club hub, is the same Move. ✕ on either card drops the join.
+- **The partner hub dials its moves.** Move and Add send every link they make or drop through the partner hub's own AMI login (`rpt cmd <partner hub> ilink 13 <club hub>`), as with `control = direct`. ✕ is sent from the hub whose card it is on, so ✕ on the club hub's card drops the join through the club hub's login, and its Undo dials the join again from there. Both hubs share the dashboard host's AMI, so either login can always send commands.
+- **No question first.** Its repeater stays in it, so leaving the club hub strands nothing. Undo is refused when someone has moved the partner hub since, as for a repeater.
+- **Same permissions.** An operator needs every one of the site's nodes a change touches: the partner hub, and the hub it joins or leaves.
+- Its own `exclusive` setting applies: with `no`, Move adds a hub and keeps the one it is in.
+
 ## Consequences
 
 - Story 20 no longer waits for the gate.
 - A partner's allowlist never grants club membership, so the partner can manage its own list freely.
-- Hub cards need the operator tag, and Add, Move and Remove need to accept a hub-to-hub link (#46).
+- Hub cards show the operator tag, and Add, Move and Remove accept a hub-to-hub link (#46).
+- The partner repeater sits plainly in its own hub, so its tile shows it there and it gets no full card. Its tile names only the partner hub; the join shows as the partner hub's row on the club hub's card.
 - A link between the club hub and the partner hub is kept as one session on whichever hub comes first in `nodes.ini`, so the club hub must be listed first for that session to read Partner.
-- **Fallback:** if the hub-to-hub join turns out costly, the partner repeater links straight into the club hub again with `exclusive = no` (#46 decides). The class rules above hold either way.
+- **Fallback not taken:** the hub-to-hub join turned out to be a small change (#46), so the partner repeater does not link straight into the club hub.

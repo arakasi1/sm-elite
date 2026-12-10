@@ -18,21 +18,22 @@ A second demo config simulates a linked network, for checking the hub and repeat
 python3 -m smelite --config config/hub-demo/smelite.ini
 ```
 
-It has seven nodes with made-up names and private numbers:
+It has eight nodes with made-up names and private numbers:
 
 | Node | Name | What it is |
 | --- | --- | --- |
 | 1993 | Hub | The hub. Outside nodes, a monitoring node and an app client (Direct client) connect to it |
 | 1994 | Event 1 | An event hub on the hub's host (`multinodes`), with one outside node connected |
 | 1995 | Event 2 | An event hub that is empty except for a visitor for 30 s every 3 minutes |
+| 1997 | Valley Hub | A partner hub (tag VRA) on the hub's host. It joins the hub for 2 minutes of every 3, and an outside station (1985) sits on it and talks once a minute |
 | 1990, 1991, 1992 | Ridge Hill, Mesa Peak, Canyon Point | Repeaters linked into the hub |
-| 1996 | Valley | A partner repeater (tag VRA), linked into the hub for 2 minutes of every 3, and always to its own home hub |
+| 1996 | Valley | A partner repeater (tag VRA), always in Valley Hub |
 
-Traffic follows a one-minute script: RF key-ups on the repeaters that echo across every linked node, outside talkers and the app client on the hub, IDs, a talker in each event hub, a kerchunk of about 1 s, and two repeaters keyed at once. The repeaters have read-only AMI logins in the simulation, so commands sent to them fail with `Error: command was rejected`, as on a real site whose repeater logins are read-only. Their `control = hub` has the hubs dial and drop them instead. Commands to the hub and event hubs are accepted, and in the hub demo link commands (connect, monitor, disconnect, disconnect all) change the simulated links, so Move, Add, ✕, Disconnect and Undo show on the page; a restart puts the links back. The stock demo's links never change.
+Traffic follows a one-minute script: RF key-ups on the repeaters that echo across every linked node, outside talkers and the app client on the hub, IDs, a talker in each event hub, a kerchunk of about 1 s, and two repeaters keyed at once. The repeaters have read-only AMI logins in the simulation, so commands sent to them fail with `Error: command was rejected`, as on a real site whose repeater logins are read-only. Their `control = hub` has the hubs dial and drop them instead. Commands to the hub, event hubs and Valley Hub are accepted, and in the hub demo link commands (connect, monitor, disconnect, disconnect all) change the simulated links, so Move, Add, ✕, Disconnect and Undo show on the page; a restart puts the links back. The stock demo's links never change.
 
-Its `nodes.ini` gives every node a `role` and `label` (the event hubs through hostless sections, see [Configuration](configuration.md#node-roles-labels-and-operators)), so the page shows the repeater strip and hub cards: Hub, Event 1 and Event 2 (collapsed to one line while it is empty), with Ridge Hill, Mesa Peak and Canyon Point in the hub. An RF key-up lights that tile's RX and "TX Repeating" and the other tiles' "TX Network"; Canyon Point's ID lights "TX ID". Valley always has its full card, because its home hub link is an extra link, and reads "Not in a hub" in red while it is unlinked.
+Its `nodes.ini` gives every node a `role` and `label` (the event hubs through hostless sections, see [Configuration](configuration.md#node-roles-labels-and-operators)), so the page shows the repeater strip and hub cards: Hub, Event 1, Event 2 (collapsed to one line while it is empty) and Valley Hub, with Ridge Hill, Mesa Peak and Canyon Point in the hub and Valley in Valley Hub. While Valley Hub is joined, each hub lists the other as a row, and Valley's key-ups reach the hub's repeaters. An RF key-up lights that tile's RX and "TX Repeating" and the other tiles' "TX Network"; Canyon Point's ID lights "TX ID". Valley Hub's card has **Move**, which can take it onto an outside node.
 
-[Connection history](connection-history.md) is on in this demo (the **Connections** button); the hub's simulated allowlist lists 1981 and N0APP, so they are Members, Valley is a Partner, the repeaters are Club and the rest Visitors.
+[Connection history](connection-history.md) is on in this demo (the **Connections** button); the hub's simulated allowlist lists 1981 and N0APP, so they are Members, Valley and Valley Hub are Partners, the repeaters are Club and the rest Visitors.
 
 It keeps its users and history in `data/hub-demo/`, apart from the stock demo's. Run it on another port with `--port` to keep both open.
 

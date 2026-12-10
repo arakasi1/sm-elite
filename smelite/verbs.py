@@ -8,7 +8,18 @@ so a repeater is never left alone mid-move (ADR 0002).
 
 Which node sends a link command depends on the repeater's ``control`` mode:
 ``direct`` sends it to the repeater's own login, ``hub`` has the hub dial or
-drop the repeater. Links with no repeater on them are sent from our hub.
+drop the repeater. A link with no repeater on it is sent from the hub the verb
+acts on: the hub an outside node is added to, the hub a link is removed from,
+or the partner hub being moved or added.
+
+A partner hub (a hub with an ``operator`` tag, ADR 0004) moves like a
+repeater: it joins a club hub, leaves it, or visits an outside node. Move and
+Add send its links from its own login. Remove sends the drop from the hub it
+names (the card the ✕ is on), so removing it from the club hub goes through
+the club hub's login, and Undo dials the join again from there. Both hubs are
+on the dashboard host's AMI, so either login can send. Its links to repeaters
+and outside nodes are its own, so a Move only replaces its links to other
+hubs, and never asks first.
 
 Planning reads every node fresh rather than trusting the last poll: nothing
 is polled while no page is open. A successful change can be undone by the
@@ -69,7 +80,8 @@ class Change:
     """What a verb will do. ``confirm`` is a question when it would leave a repeater in no hub.
 
     ``made`` and ``dropped`` are the links it makes and drops, and ``hubs_after``
-    the hubs each repeater it touches will be in: what Undo checks and reverses.
+    the hubs each repeater or partner hub it touches will be in: what Undo
+    checks and reverses.
     An Undo is itself not ``undoable``.
     """
 
@@ -126,6 +138,7 @@ class Verbs:
         self.roles = dict(roles)
         self.hubs = [node for node, info in roles.items() if info.role == "hub"]
         self.repeaters = {node: info for node, info in roles.items() if info.role == "repeater"}
+        self.partner_hubs = {node for node in self.hubs if roles[node].operator}
         self.run = run
         self.read = read
         self.clock = clock
@@ -145,6 +158,16 @@ class Verbs:
         node = _number(value, "the repeater")
         if node not in self.repeaters:
             raise VerbError(f"{node} is not one of the repeaters")
+        return node
+
+    def _moves(self, node: str) -> bool:
+        """Whether Move applies to the node: one of our repeaters or a partner hub."""
+        return node in self.repeaters or node in self.partner_hubs
+
+    def _movable(self, value: Any) -> str:
+        node = _number(value, "the node to move")
+        if not self._moves(node):
+            raise VerbError(f"{node} is not one of the repeaters or partner hubs")
         return node
 
     def _hub(self, value: Any) -> str:
@@ -176,18 +199,19 @@ class Verbs:
 
     def _change(self, node: str, target: str, message: str, add: list[Link], drop: list[Link],
                 confirm: str = "", hubs_before: Mapping[str, list[str]] | None = None) -> Change:
-        """Plan a change; ``hubs_before`` holds the hubs now of each repeater it touches."""
+        """Plan a change; ``hubs_before`` holds the hubs now of each repeater or partner hub it touches."""
         touches = {node, *(end for link in [*add, *drop] for end in (link.a, link.b) if end in self.roles)}
-        before = {repeater: hubs for repeater, hubs in (hubs_before or {}).items() if repeater in touches}
+        before = {moved: hubs for moved, hubs in (hubs_before or {}).items() if moved in touches}
         return Change(node, target, message, [self._connect(link) for link in add], [self._drop(link) for link in drop],
                       confirm, touches, list(add), list(drop), self._hubs_after(before, add, drop))
 
     def _hubs_after(self, before: Mapping[str, list[str]], add: list[Link], drop: list[Link]) -> dict[str, set[str]]:
-        """The hubs each repeater will be in once these links are made and dropped."""
-        def hubs(links: list[Link], repeater: str) -> set[str]:
-            return {end for link in links if repeater in (link.a, link.b) for end in (link.a, link.b) if end in self.hubs}
+        """The hubs each repeater or partner hub in ``before`` will be in once these links are made and dropped."""
+        def hubs(links: list[Link], node: str) -> set[str]:
+            return {end for link in links if node in (link.a, link.b) for end in (link.a, link.b)
+                    if end in self.hubs and end != node}
 
-        return {repeater: (set(now) - hubs(drop, repeater)) | hubs(add, repeater) for repeater, now in before.items()}
+        return {node: (set(now) - hubs(drop, node)) | hubs(add, node) for node, now in before.items()}
 
     async def _links(self, node: str) -> dict[str, dict]:
         """A node's links now; for a repeater that can't be read, the hubs that hold it."""
@@ -213,38 +237,43 @@ class Verbs:
 
     # ---- the verbs ----
 
-    async def move(self, repeater: Any, target: Any) -> Change:
-        """Put a repeater into a hub or onto an outside node, replacing its hub links.
+    async def move(self, node: Any, target: Any) -> Change:
+        """Put a repeater or a partner hub into a hub or onto an outside node, replacing its hub links.
 
         With ``exclusive = no`` this adds the link and drops nothing. Links to
         nodes outside the network are left alone; Disconnect drops those.
         """
-        repeater = self._repeater(repeater)
+        node = self._movable(node)
         target = _number(target, "where to move it")
-        if target == repeater or target in self.repeaters:
+        if target == node or target in self.repeaters:
             raise VerbError("pick a hub or a node outside the network")
-        links = await self._links(repeater)
+        links = await self._links(node)
         if target in links:
-            raise VerbError(f"{self.name(repeater)} is already linked to {self.name(target)}")
+            raise VerbError(f"{self.name(node)} is already linked to {self.name(target)}")
         hubs = self._hubs_in(links)
-        exclusive = self.repeaters[repeater].exclusive
-        replaced = [Link(repeater, hub, links[hub].get("mode") or "Transceive") for hub in hubs] if exclusive else []
+        exclusive = self.roles[node].exclusive
+        replaced = [Link(node, hub, links[hub].get("mode") or "Transceive") for hub in hubs] if exclusive else []
         stays = [hub for hub in hubs if not exclusive]
         verb = "Moved" if exclusive else "Added"
         confirm = ""
-        if hubs and target not in self.hubs and not stays:
-            confirm = f"{self.name(repeater)} will be in no hub. Move it to {target}?"
-        return self._change(repeater, target, f"{verb} {self.name(repeater)} to {self.name(target)}",
-                            [Link(repeater, target)], replaced, confirm, {repeater: hubs})
+        if node in self.partner_hubs:
+            # Its repeater stays in it wherever it goes, so nothing is stranded.
+            verb = "Moved" if replaced else "Added"
+        elif hubs and target not in self.hubs and not stays:
+            confirm = f"{self.name(node)} will be in no hub. Move it to {target}?"
+        return self._change(node, target, f"{verb} {self.name(node)} to {self.name(target)}",
+                            [Link(node, target)], replaced, confirm, {node: hubs})
 
     async def add(self, hub: Any, node: Any) -> Change:
-        """Link a node into a hub. One of our repeaters is moved there instead."""
+        """Link a node into a hub. One of our repeaters, or a partner hub joining a hub, is moved there instead."""
         hub = self._hub(hub)
         node = _number(node, "the node to add")
-        if node in self.repeaters:
-            return await self.move(node, hub)
         if node == hub:
             raise VerbError("a hub can't be added to itself")
+        if self._moves(node):
+            return await self.move(node, hub)
+        if hub in self.partner_hubs and node in self.hubs:
+            return await self.move(hub, node)
         if node in _conns(await self.read(hub)):
             raise VerbError(f"{self.name(node)} is already connected to {self.name(hub)}")
         return self._change(hub, node, f"Added {self.name(node)} to {self.name(hub)}", [Link(hub, node)], [])
@@ -263,6 +292,10 @@ class Verbs:
             before[node] = self._hubs_in(await self._links(node))
             if not [other for other in before[node] if other != hub]:
                 confirm = f"Remove {self.name(node)} from {self.name(hub)}?"
+        # A partner hub leaving a hub strands nothing, but Undo checks where it went.
+        if node in self.hubs:
+            for partner in sorted({hub, node} & self.partner_hubs):
+                before[partner] = self._hubs_in(await self._links(partner))
         return self._change(hub, node, f"Removed {self.name(node)} from {self.name(hub)}", [], [link], confirm, before)
 
     async def disconnect(self, repeater: Any) -> Change:
@@ -284,8 +317,8 @@ class Verbs:
     async def undo(self, user: str) -> Change:
         """Undo the user's last change while it is fresh, planned against the links now.
 
-        Refused when a repeater the change moved is no longer in the hubs it
-        left it in: someone has moved it since. Links it made that are gone
+        Refused when a repeater or partner hub the change moved is no longer in
+        the hubs it left it in: someone has moved it since. Links it made that are gone
         are not dropped again, nor dropped links that are back made again.
         Asks first when it would leave a repeater in no hub. Carrying it out
         uses it up.
@@ -295,18 +328,19 @@ class Verbs:
             raise VerbError("there is nothing to undo")
         done = kept[1]
         hubs_now = {}
-        for repeater, expected in done.hubs_after.items():
-            hubs_now[repeater] = self._hubs_in(await self._links(repeater))
-            if set(hubs_now[repeater]) != expected:
-                where = ", ".join(self.name(hub) for hub in hubs_now[repeater]) or "no hub"
-                raise VerbError(f"{self.name(repeater)} has changed since (now in {where}), so it was not undone")
+        for moved, expected in done.hubs_after.items():
+            hubs_now[moved] = self._hubs_in(await self._links(moved))
+            if set(hubs_now[moved]) != expected:
+                where = ", ".join(self.name(hub) for hub in hubs_now[moved]) or "no hub"
+                raise VerbError(f"{self.name(moved)} has changed since (now in {where}), so it was not undone")
         add = [link for link in done.dropped if not await self._linked(link)]
         drop = [link for link in done.made if await self._linked(link)]
         if not add and not drop:
             raise VerbError("there is nothing left to undo")
         message = f"Undid: {done.message[0].lower()}{done.message[1:]}"
         change = self._change(done.node, done.target, message, add, drop, hubs_before=hubs_now)
-        stranded = [repeater for repeater, hubs in hubs_now.items() if hubs and not change.hubs_after.get(repeater, hubs)]
+        stranded = [repeater for repeater, hubs in hubs_now.items()
+                    if repeater in self.repeaters and hubs and not change.hubs_after.get(repeater, hubs)]
         if stranded:
             change.confirm = f"Undo leaves {self.name(stranded[0])} in no hub. Undo anyway?"
         change.touches |= done.touches

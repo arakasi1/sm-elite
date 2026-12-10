@@ -164,6 +164,21 @@ class LiveViewTests(unittest.TestCase):
             "cards": [PARTNER],
         })
 
+    def test_a_partner_repeater_in_its_own_hub_needs_no_card_and_is_heard_through_the_join(self):
+        partner_hub = "1997"
+        tracker = NetworkTracker({**ROLES, partner_hub: NodeInfo(label="Valley Hub", role="hub", operator="VRA")})
+        for snapshot in (
+            snap(HUB, RIDGE, link(partner_hub, ptt=True)),
+            snap(RIDGE, HUB),
+            snap(partner_hub, HUB, link(PARTNER, ptt=True)),
+            snap(PARTNER, partner_hub, rx=True),
+        ):
+            tracker.observe(snapshot, 100.0)
+        # It is in the partner hub only; the club hub carries it through the hubs' link.
+        self.assertEqual(tracker.hubs_of(PARTNER), [partner_hub])
+        self.assertEqual(tracker.live_view(100.0)["cards"], [])
+        self.assertEqual(tracker.on_air(HUB, 100.0), [{"node": PARTNER, "kind": "rf", "desc": ""}])
+
     def test_without_roles_the_view_is_empty(self):
         tracker = NetworkTracker({"1998": NodeInfo(label="Demo repeater"), "1999": NodeInfo()})
         tracker.observe(snap("1998", link("1999", ptt=True)), 100.0)
@@ -213,17 +228,17 @@ class EngineLiveViewTests(unittest.IsolatedAsyncioTestCase):
         engine.hub.subscribe(socket, {"1993"})
 
         def complete():
-            # The view is published per poll, so wait for one computed after the
-            # partner repeater's first fresh poll, not just for every snapshot.
+            # The view is published per poll, so wait for one computed once the
+            # partner repeater is known to sit in its own hub, not just for every snapshot.
             views = socket.of("network_view")
             return (views and set(engine.network.nodes()) <= set(engine.hub.snapshots)
-                    and "1996" in views[-1]["data"]["cards"])
+                    and engine.network.hubs_of("1996") == ["1997"])
 
         await self.run_until(engine, complete)
         view = socket.of("network_view")[-1]["data"]
-        self.assertEqual(list(view["on_air"]), ["1993", "1994", "1995"])
-        # The partner repeater always keeps its own network's link beside the hub.
-        self.assertIn("1996", view["cards"])
+        self.assertEqual(list(view["on_air"]), ["1993", "1994", "1995", "1997"])
+        # The partner repeater sits plainly in the partner's hub, so its tile says it all.
+        self.assertNotIn("1996", view["cards"])
         self.assertNotIn("1990", view["cards"])
         # Sent on change only: never the same view twice in a row.
         views = [item["data"] for item in socket.of("network_view")]

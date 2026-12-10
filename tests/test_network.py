@@ -156,7 +156,7 @@ class EngineNetworkTests(unittest.IsolatedAsyncioTestCase):
         # Every hub and repeater gets polled, not only the watched hub.
         await self.run_until(engine, lambda: placed() and set(engine.network.nodes()) <= set(engine.hub.snapshots))
         last = socket.of("network")[-1]["data"]
-        self.assertEqual(last["hubs"], ["1993", "1994", "1995"])
+        self.assertEqual(last["hubs"], ["1993", "1994", "1995", "1997"])
         self.assertEqual(list(last["repeaters"]), ["1990", "1991", "1992", "1996"])
         # Snapshots still go only to the page that watches the node.
         self.assertEqual({item["data"]["node"] for item in socket.of("snapshot")}, {"1993"})

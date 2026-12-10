@@ -491,7 +491,7 @@ function labelled(id, rest = "") {
     const tag = document.createElement("span");
     tag.className = "op-tag";
     tag.textContent = operatorTag;
-    tag.title = `Repeater run by ${operatorTag}`;
+    tag.title = `${networkNode(id)?.role === "hub" ? "Hub" : "Repeater"} run by ${operatorTag}`;
     parts.push(" ", tag);
   }
   const quiet = document.createElement("span");

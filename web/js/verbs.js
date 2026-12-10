@@ -1,8 +1,9 @@
 // Fork feature (manager verbs). With node roles configured, people who may
 // control a node get Move (Add for a repeater with exclusive = no) and
-// Disconnect on each repeater tile, Add on each hub card, and a ✕ on each hub
-// connection. The server plans every verb, asks a question back when it would
-// leave a repeater in no hub (answered inline, here), and keeps the Undo.
+// Disconnect on each repeater tile, Add on each hub card, Move on a partner
+// hub's card (a hub with an operator tag), and a ✕ on each hub connection.
+// The server plans every verb, asks a question back when it would leave a
+// repeater in no hub (answered inline, here), and keeps the Undo.
 //
 // Loaded after network.js and before app.js; uses their globals (state, $,
 // api, canCommand, networkNode, nodeLabel, labelled, nodeName, ...) only when
@@ -46,6 +47,17 @@ function fillHubVerbs(card, id) {
     verbButton("Add", `Add a node to ${nodeLabel(id) || id}`,
       () => openPicker({ kind: "add", node: id, title: `Add to ${nodeName(id)}…`, host: ask })),
   );
+  // A partner hub joins another hub, or visits an outside node, as a repeater moves.
+  if (isPartnerHub(id)) {
+    card.querySelector(".hub-actions").append(
+      verbButton("Move", `Move ${nodeLabel(id) || id} to a hub or an outside node, replacing its hub link`,
+        () => openPicker({ kind: "move", node: id, title: `Move ${nodeName(id)} to…`, host: ask })),
+    );
+  }
+}
+
+function isPartnerHub(id) {
+  return networkNode(id)?.role === "hub" && Boolean(networkNode(id)?.operator);
 }
 
 function fillRowVerbs(card, row, hub, id) {
@@ -195,9 +207,12 @@ function openPicker(job) {
   dialog.querySelector(".pick-results").replaceChildren();
   const linked = linkedTo(job.node);
   const fromHubs = job.kind === "move" && networkNode(job.node)?.control === "hub";
+  const hubs = (state.network?.hubs || []).filter((hub) => hub !== job.node);
+  // Add on a partner hub's card also joins it to a club hub; a club hub's lists only the partner hubs.
+  const joinable = (hub) => isPartnerHub(hub) || isPartnerHub(job.node);
   const ours = job.kind === "move"
-    ? (state.network?.hubs || []).filter((hub) => !linked.has(hub))
-    : Object.keys(state.network?.repeaters || {}).filter((rep) => !linked.has(rep));
+    ? hubs.filter((hub) => !linked.has(hub))
+    : [...Object.keys(state.network?.repeaters || {}), ...hubs.filter(joinable)].filter((id) => !linked.has(id));
   pickList(dialog.querySelector(".pick-ours"), ours.map((id) => ({ id, parts: labelled(id, `${id} · ${ourDesc(id)}`) })));
   const note = dialog.querySelector(".pick-note");
   note.hidden = !fromHubs;

@@ -14,6 +14,9 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Partner**
 : A group with an operator tag on its nodes. It joins the club hub through its own hub, which its repeater sits in (ADR 0004). A session whose far end is any of its nodes is class Partner.
 
+**Partner hub**
+: A hub with an operator tag: the partner's own hub, which its repeater sits in. It joins a club hub through a link between the two hubs, and can be moved like a repeater (ADR 0004).
+
 **Member**
 : Someone on a club hub's allowlist (a hub without an operator tag). A Member is a Member on any node, the partner's included; a partner's allowlist makes no Members.
 
@@ -39,13 +42,13 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : Who a session belongs to: Club (our own nodes), Partner (a node with an operator tag, hub or repeater), Member (in a club hub's allowlist), Visitor (everyone else).
 
 **Move**
-: Put a repeater into a hub (or onto an outside node), replacing its current link: connect the new one, confirm it, then drop the old one.
+: Put a repeater or a partner hub into a hub (or onto an outside node), replacing its current hub link: connect the new one, confirm it, then drop the old one.
 
 **Talk time / TX time**
 : Talk time is how long a repeater's receiver was keyed by RF. TX time is how long it transmitted for any reason, network audio and IDs included.
 
 **Exclusive**
-: A repeater setting (`exclusive = yes`, the default): the repeater sits in at most one hub, so Move replaces its link. With `no` it may sit in several hubs, and Move is offered as Add.
+: A repeater and partner hub setting (`exclusive = yes`, the default): the node sits in at most one hub, so Move replaces its link. With `no` it may sit in several hubs, and Move adds one.
 
 **Control mode**
 : How a Move reaches a repeater (`control =`): `direct`, the default, sends the link commands to the repeater's own AMI login, or to `allstar-ami-gate`, which presents an AMI port; `hub` has the hubs dial and drop the repeater instead, for repeaters the dashboard can only read.

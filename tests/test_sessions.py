@@ -16,6 +16,7 @@ from unittest import mock
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
 
+from smelite import demo
 from smelite.auth import User
 
 from smelite.config import NodeConfig, NodeInfo, Settings, load_settings
@@ -497,6 +498,21 @@ class PartnerHubTests(unittest.IsolatedAsyncioTestCase):
             # A club member is a Member anywhere, the partner's hub included.
             (PARTNER_HUB, ON_CLUB_LIST): MEMBER,
         })
+
+    async def test_the_hub_demo_reads_its_partner_hub_and_repeater_as_partners(self):
+        engine = Engine(load_settings(HUB_DEMO), auth=None, directory=None, sessions=self.sessions)
+        engine.settings.sessions_enabled = True
+        engine.sessions = engine._session_tracker(self.sessions)
+        await engine.refresh_members()
+        now = 1_800_000_000.0 - 1_800_000_000.0 % 180 + 30  # the partner hub is joined
+        for node in engine.settings.monitored_ids():
+            engine.sessions.observe(demo.snapshot(node, now), now)
+        found = {(row["node"], row["remote"]): row["class"] for row in self.sessions.find()}
+        # The club hub comes first in nodes.ini, so it keeps the hubs' link, and reads Partner.
+        self.assertEqual(found[(CLUB_HUB, PARTNER_HUB)], PARTNER)
+        self.assertNotIn((PARTNER_HUB, CLUB_HUB), found)
+        self.assertEqual(found[(PARTNER_HUB, PARTNER_RPT)], PARTNER)
+        self.assertEqual(found[(PARTNER_HUB, "1985")], VISITOR)
 
     async def test_a_site_whose_only_hub_is_a_partners_has_no_members(self):
         engine = await self.engine(

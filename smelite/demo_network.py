@@ -1,8 +1,10 @@
 """A simulated linked network for the hub demo config (``config/hub-demo``).
 
-A hub with two event hubs on its host, three repeaters linked into the hub,
-and a partner repeater that is linked in part of the time. Outside nodes and
-an app client connect to the hub; one event hub has a visitor now and then.
+A hub with two event hubs and a partner's own hub on its host, three
+repeaters linked into the hub, and a partner repeater that sits in the partner
+hub. The partner hub joins the club hub part of the time. Outside nodes and an
+app client connect to the hub, an outside station to the partner hub, and one
+event hub has a visitor now and then.
 Traffic follows a one-minute script: RF key-ups that echo across every linked
 node, outside talkers, IDs, and a kerchunk. Every snapshot is a function of
 the clock, so all nodes agree about the same moment.
@@ -23,10 +25,11 @@ from .parser import describe_node
 
 HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
 RIDGE, MESA, CANYON, PARTNER = "1990", "1991", "1992", "1996"
-NODES = frozenset({HUB, EVENT_1, EVENT_2, RIDGE, MESA, CANYON, PARTNER})
+PARTNER_HUB = "1997"
+NODES = frozenset({HUB, EVENT_1, EVENT_2, PARTNER_HUB, RIDGE, MESA, CANYON, PARTNER})
 READ_ONLY = frozenset({RIDGE, MESA, CANYON, PARTNER})
 
-PARTNER_HOME = "1985"
+PARTNER_STATION = "1985"
 OUTSIDE, MONITOR, APP, EVENT_GUEST, VISITOR = "1981", "1982", "N0APP", "1983", "1984"
 
 # What run_command shows for "Response: Error" with no output, which is what
@@ -41,7 +44,8 @@ DIRECTORY = {
     MESA: {"call": "N0MSA", "desc": "Mesa Peak 147.100", "location": "Ridge County"},
     CANYON: {"call": "N0CYN", "desc": "Canyon Point 448.725", "location": "Ridge County"},
     PARTNER: {"call": "N0VLY", "desc": "Valley Radio Association 145.290", "location": "Valley Town"},
-    PARTNER_HOME: {"call": "N0VRA", "desc": "Valley Radio Association hub", "location": "Valley Town"},
+    PARTNER_HUB: {"call": "N0VRA", "desc": "Valley Radio Association hub", "location": "Valley Town"},
+    PARTNER_STATION: {"call": "N0VLT", "desc": "Home station", "location": "Valley Town"},
     OUTSIDE: {"call": "N0OUT", "desc": "Home station", "location": "Elsewhere"},
     MONITOR: {"call": "N0MON", "desc": "Listening post", "location": "Far Away"},
     EVENT_GUEST: {"call": "N0NET", "desc": "Event net control", "location": "Fairgrounds"},
@@ -50,7 +54,7 @@ DIRECTORY = {
 
 IPS = {
     HUB: "192.0.2.10", RIDGE: "192.0.2.11", MESA: "192.0.2.12", CANYON: "192.0.2.13",
-    PARTNER: "198.51.100.20", PARTNER_HOME: "198.51.100.21", OUTSIDE: "198.51.100.30",
+    PARTNER: "198.51.100.20", PARTNER_HUB: "127.0.0.1", PARTNER_STATION: "198.51.100.21", OUTSIDE: "198.51.100.30",
     MONITOR: "198.51.100.31", APP: "203.0.113.40", EVENT_GUEST: "198.51.100.32", VISITOR: "198.51.100.33",
 }
 
@@ -122,8 +126,9 @@ LINKS = (
     Link(RIDGE, HUB),
     Link(MESA, HUB),
     Link(CANYON, HUB),
-    Link(HUB, PARTNER, window=(0, 120)),
-    Link(PARTNER, PARTNER_HOME),
+    Link(PARTNER_HUB, PARTNER),
+    Link(PARTNER_HUB, HUB, window=(0, 120)),
+    Link(PARTNER_STATION, PARTNER_HUB),
     Link(OUTSIDE, HUB),
     Link(MONITOR, HUB, mode="Monitor"),
     Link(APP, HUB),
@@ -135,13 +140,14 @@ TRAFFIC = (
     Burst(2, 5, "rf", RIDGE),
     Burst(10, 1.1, "rf", MESA),  # a kerchunk
     Burst(15, 8, "link", HUB, OUTSIDE),
+    Burst(23, 2.5, "link", PARTNER_HUB, PARTNER_STATION),  # reaches the hub only while the partner hub is joined
     Burst(26, 3, "id", CANYON),
     Burst(32, 4, "link", HUB, APP),
     Burst(37, 4, "link", EVENT_2, VISITOR),  # only heard while the visitor is there
     Burst(40, 4, "rf", CANYON),
     Burst(43, 3, "rf", MESA),  # overlaps Canyon Point: two talkers at once
     Burst(47, 3, "link", EVENT_1, EVENT_GUEST),
-    Burst(52, 3, "rf", PARTNER),  # reaches the hub only while the partner is linked
+    Burst(52, 3, "rf", PARTNER),  # reaches the hub only while the partner hub is joined
     Burst(57, 2, "id", RIDGE),
 )
 

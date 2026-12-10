@@ -26,8 +26,8 @@ These `nodes.ini` keys describe a linked network: hubs that other nodes join, an
 | --- | --- | --- |
 | `role` | `hub` or `repeater` | `hub`: a node others join, often with no radio of its own. `repeater`: a node with a radio that joins hubs. Any other value is ignored with a warning in the log. |
 | `label` | text | The name the page uses for the node, with its number kept beside it |
-| `operator` | text, e.g. `VRA` | For a repeater another group owns: shown as a tag after its label |
-| `exclusive` | `yes` (default) or `no` | Repeaters: `yes` means it should sit in at most one hub, so Move replaces its hub link; `no` means it may sit in several, and Move is offered as Add, dropping nothing. Either way, a repeater linked to several hubs is listed in all of them |
+| `operator` | text, e.g. `VRA` | For a repeater or hub another group owns: shown as a tag after its label. A hub with this tag is a partner hub, which managers can join to a club hub, drop, or Move onto an outside node ([ADR 0004](adr/0004-a-partner-joins-through-its-own-hub.md)) |
+| `exclusive` | `yes` (default) or `no` | Repeaters and partner hubs: `yes` means it should sit in at most one hub, so Move replaces its hub link; `no` means it may sit in several, and Move is offered as Add, dropping nothing. Either way, a repeater linked to several hubs is listed in all of them |
 | `control` | `direct` (default) or `hub` | Repeaters: how [Move, Remove and Disconnect](fork-features.md#manager-verbs-move-add-remove-disconnect-undo) reach it. `direct` sends the link commands to the repeater's own AMI login; `hub` has the hubs dial and drop it, for repeaters whose login is read-only (such a repeater can only move between hubs, and Disconnect drops only its hub links, leaving any links it made itself) |
 
 Once any node has a role:

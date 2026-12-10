@@ -16,7 +16,8 @@ HUB_DEMO = ROOT / "config" / "hub-demo" / "smelite.ini"
 
 HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
 RIDGE, MESA, CANYON, PARTNER = "1990", "1991", "1992", "1996"
-NETWORK = [HUB, EVENT_1, EVENT_2, RIDGE, MESA, CANYON, PARTNER]
+PARTNER_HUB, PARTNER_STATION = "1997", "1985"
+NETWORK = [HUB, EVENT_1, EVENT_2, PARTNER_HUB, RIDGE, MESA, CANYON, PARTNER]
 
 
 class HubDemoConfigTests(unittest.TestCase):
@@ -25,8 +26,14 @@ class HubDemoConfigTests(unittest.TestCase):
         self.assertTrue(settings.demo)
         self.assertEqual(sorted(settings.monitored_ids()), sorted(NETWORK))
         hub = settings.node_by_id(HUB)
-        self.assertEqual(hub.extras, [EVENT_1, EVENT_2])
+        self.assertEqual(hub.extras, [EVENT_1, EVENT_2, PARTNER_HUB])
         self.assertIs(settings.node_by_id(EVENT_2), hub)
+        # The partner's own hub shares the hub's host, and comes after the club hub so
+        # the link between the two is kept on the club hub's side (it reads Partner).
+        self.assertIs(settings.node_by_id(PARTNER_HUB), hub)
+        partner_hub = settings.node_info(PARTNER_HUB)
+        self.assertEqual((partner_hub.role, partner_hub.operator), ("hub", "VRA"))
+        self.assertLess(settings.monitored_ids().index(HUB), settings.monitored_ids().index(PARTNER_HUB))
         # Repeaters sit on their own hosts, apart from the hub's.
         hosts = {settings.node_by_id(node).host for node in (RIDGE, MESA, CANYON, PARTNER)}
         self.assertEqual(len(hosts), 4)
@@ -68,17 +75,20 @@ class HubDemoLinkTests(unittest.TestCase):
                     self.assertIsNotNone(back, f"{node}->{other} at {now}")
                     self.assertEqual({conn["direction"], back["direction"]}, {"IN", "OUT"})
 
-    def test_repeaters_sit_in_the_hub_and_the_partner_comes_and_goes(self):
+    def test_repeaters_sit_in_the_hub_and_the_partner_hub_comes_and_goes(self):
         for now in (T0 + 5, T0 + 100, T0 + 170):
             for repeater in (RIDGE, MESA, CANYON):
                 self.assertEqual([node for node in links(repeater, now) if node in NETWORK], [HUB])
-        self.assertIn(HUB, links(PARTNER, T0 + 30))
-        self.assertNotIn(HUB, links(PARTNER, T0 + 150))
-        # The partner keeps its own home link either way.
-        self.assertTrue(links(PARTNER, T0 + 150))
+            # The partner repeater sits in its own hub all the time, and only there.
+            self.assertEqual(list(links(PARTNER, now)), [PARTNER_HUB])
+            self.assertIn(PARTNER_STATION, links(PARTNER_HUB, now))
+        # The partner hub joins the club hub for two minutes in every three.
+        self.assertIn(PARTNER_HUB, links(HUB, T0 + 30))
+        self.assertEqual(links(PARTNER_HUB, T0 + 30)[HUB]["direction"], "OUT")
+        self.assertNotIn(PARTNER_HUB, links(HUB, T0 + 150))
 
     def test_a_new_link_has_heard_nothing_from_before_it_was_made(self):
-        fresh = links(PARTNER, T0 + 1)[HUB]  # relinked one second ago
+        fresh = links(PARTNER_HUB, T0 + 1)[HUB]  # relinked one second ago
         self.assertEqual(fresh["elapsed"], "00:00:01")
         self.assertEqual((fresh["since_key"], fresh["since_unkey"]), (-1, -1))
 
@@ -103,8 +113,8 @@ class HubDemoTrafficTests(unittest.TestCase):
         self.assertTrue(ridge["rx_keyed"])
         self.assertEqual(keyed(RIDGE, now), set())
         self.assertEqual(keyed(HUB, now), {RIDGE})
-        for other in (MESA, CANYON, PARTNER):
-            self.assertEqual(keyed(other, now), {HUB}, other)
+        for other, source in ((MESA, HUB), (CANYON, HUB), (PARTNER_HUB, HUB), (PARTNER, PARTNER_HUB)):
+            self.assertEqual(keyed(other, now), {source}, other)
             snapshot = demo.snapshot(other, now)
             self.assertTrue(snapshot["tx_keyed"])
             self.assertFalse(snapshot["rx_keyed"])
@@ -114,7 +124,17 @@ class HubDemoTrafficTests(unittest.TestCase):
     def test_unlinked_partner_does_not_reach_the_hub(self):
         now = T0 + 120 + 53  # the partner's RF key-up while it is out of the hub
         self.assertTrue(demo.snapshot(PARTNER, now)["rx_keyed"])
+        self.assertEqual(keyed(PARTNER_HUB, now), {PARTNER})
         self.assertEqual(keyed(HUB, now), set())
+
+    def test_an_outside_station_talks_on_the_partner_hub(self):
+        now = T0 + 24  # in the join window: it reaches the club hub too
+        self.assertEqual(keyed(PARTNER_HUB, now), {PARTNER_STATION})
+        self.assertEqual(keyed(PARTNER, now), {PARTNER_HUB})
+        self.assertEqual(keyed(HUB, now), {PARTNER_HUB})
+        later = now + 120  # out of the window: only the partner's own network hears it
+        self.assertEqual(keyed(PARTNER_HUB, later), {PARTNER_STATION})
+        self.assertEqual(keyed(HUB, later), set())
 
     def test_outside_talker_on_the_hub_reaches_the_repeaters(self):
         now = T0 + 18
@@ -166,7 +186,7 @@ class HubDemoCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_hub_host_accepts_commands(self):
         engine = self.engine()
-        for node in (HUB, EVENT_1, EVENT_2):
+        for node in (HUB, EVENT_1, EVENT_2, PARTNER_HUB):
             result = await engine.run_command(f"rpt cmd {node} ilink 3 {RIDGE}", node)
             self.assertFalse(result.startswith("Error"), result)
         await engine.access_change(HUB, "allow", "2001", "", True)
