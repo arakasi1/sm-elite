@@ -283,6 +283,27 @@ class SessionStore(SQLiteStore):
         self._db.commit()
         return cur.rowcount
 
+    def talkers(self, node: str, since: float, until: float, classes: Sequence[str], limit: int = 10) -> list[dict[str, Any]]:
+        """Fork feature (stats page): who talked most on ``node`` in sessions that connected in [since, until).
+
+        One row per far end, busiest first: its latest description and class,
+        and its sessions, key-ups and talk time. Never an address.
+        """
+        marks = ",".join("?" for _ in classes) or "''"
+        # SQLite takes the bare desc and class from the row holding MAX(connected): the latest session.
+        rows = self._db.execute(
+            "SELECT remote, desc, class, MAX(connected) AS latest, COUNT(*) AS sessions, SUM(keyups) AS keyups,"
+            " SUM(talk_seconds) AS talk_seconds FROM sessions"
+            f" WHERE node = ? AND connected >= ? AND connected < ? AND class IN ({marks})"
+            " GROUP BY remote HAVING SUM(keyups) > 0 ORDER BY talk_seconds DESC, keyups DESC, remote LIMIT ?",
+            (node, since, until, *classes, max(1, min(limit, 100))),
+        )
+        return [
+            {"remote": row["remote"], "desc": row["desc"], "class": row["class"], "sessions": row["sessions"],
+             "keyups": row["keyups"], "talk_seconds": round(row["talk_seconds"], 1)}
+            for row in rows
+        ]
+
 
 class IspSource(Protocol):
     """Where ISPs come from (``isp.IspLookup``)."""

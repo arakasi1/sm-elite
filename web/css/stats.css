@@ -1,0 +1,74 @@
+/* Fork feature (stats page): the Stats dialog (js/statspage.js). Built on first open, so nothing here shows otherwise. */
+.stats-page h3, .stats-page h4, .stats-page h5 { margin: 0; }
+.stats-periods { margin: 0.6rem 0 0.4rem; }
+.stats-nav { display: flex; align-items: center; gap: 0.5rem; margin: 0.4rem 0; }
+.stats-nav button { min-width: 2.75rem; min-height: 2.75rem; font-size: 1.2rem; line-height: 1; }
+.stats-heading { flex: 1; text-align: center; font-size: 1.05rem; }
+.stats-page label.stats-compare { margin: 0.3rem 0; }
+.stats-body { display: grid; gap: 1.2rem; }
+.stats-section { display: grid; gap: 0.8rem; }
+.stats-section > h3 { font-size: 1rem; border-bottom: 1px solid var(--line); padding-bottom: 0.3rem; }
+
+.stats-chart { margin: 0; display: grid; gap: 0.3rem; }
+.stats-chart figcaption { color: var(--muted); font-size: 0.85rem; }
+
+/* Bars across nodes: name, track, value. */
+.stats-row { display: grid; grid-template-columns: minmax(6rem, 11rem) 1fr auto; gap: 0.6rem; align-items: center; font-size: 0.88rem; }
+.stats-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-row-value { white-space: nowrap; text-align: right; min-width: 3.5rem; }
+.stats-track { position: relative; display: flex; gap: 2px; height: 0.9rem; }
+/* Ticks come first in the DOM, so the last child is the bar that ends the row. */
+.stats-track .stats-bar:last-child { border-radius: 0 4px 4px 0; }
+.stats-track .stats-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); }
+/* A surface ring keeps the previous-period tick readable where it crosses a bar of the same ink. */
+.stats-tick { box-shadow: 0 0 0 1px var(--bg-raise); }
+
+.stats-bar { display: block; flex: none; min-width: 2px; }
+.stats-main { background: var(--accent); }
+/* The stacked part (kerchunks) in a lighter step of the same hue, so it reads as part of the bar. */
+.stats-part { background: color-mix(in srgb, var(--accent) 45%, var(--bg-raise)); }
+
+.stats-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; color: var(--muted); font-size: 0.82rem; }
+.stats-key { display: inline-flex; align-items: center; gap: 0.35rem; }
+.stats-swatch { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; }
+
+/* Bars over time: one column per day (or month), kerchunks at the foot of each. */
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
+.stats-time { position: relative; }
+.stats-cols {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 6rem;
+  border-bottom: 1px solid var(--line);
+}
+.stats-col { position: relative; flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; min-width: 0; }
+.stats-col .stats-bar { width: 100%; min-height: 2px; }
+.stats-col .stats-bar:last-child { border-radius: 4px 4px 0 0; }
+.stats-col.stats-future { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--line) 50%, transparent) 4px 5px); }
+.stats-col .stats-tick { position: absolute; left: 0; right: 0; height: 2px; margin-bottom: -1px; background: var(--text); opacity: 0.7; }
+.stats-axis { display: flex; gap: 2px; color: var(--muted); font-size: 0.7rem; }
+.stats-axis span { flex: 1; min-width: 0; text-align: center; overflow: visible; white-space: nowrap; }
+.stats-scale { position: absolute; right: 0; top: 0; color: var(--muted); font-size: 0.72rem; }
+
+/* Hubs: figures, transmissions by day, sessions by class, talkers. */
+.stats-hub { display: grid; gap: 0.8rem; border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem; }
+.stats-hub h4 { font-size: 0.98rem; }
+.stats-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0.6rem; margin: 0; }
+.stats-figure { margin: 0; }
+.stats-figure dt { color: var(--muted); font-size: 0.8rem; }
+.stats-figure dd { margin: 0; font-size: 1.35rem; font-weight: 600; }
+.stats-figure dd.stats-was { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+.stats-talkers { display: grid; gap: 0.3rem; }
+.stats-talkers h5 { font-size: 0.9rem; }
+/* Long descriptions wrap here rather than push Class and Talk off a phone screen. */
+.stats-talkers table.heard td:first-child { white-space: normal; min-width: 8rem; }
+
+@media (max-width: 640px) {
+  .stats-row:not(.stats-short) { grid-template-columns: 1fr auto; }
+  .stats-row:not(.stats-short) .stats-row-name { grid-column: 1 / -1; }
+  .stats-row:not(.stats-short) .stats-track { grid-column: 1; }
+  .stats-row.stats-short { grid-template-columns: 4.5rem 1fr auto; }
+  .stats-optional { display: none; }
+  .stats-grid { grid-template-columns: 1fr; }
+}

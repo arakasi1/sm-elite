@@ -112,6 +112,8 @@ class Settings:
     action_days: int = 90
     kerchunk_seconds: float = 1.5
     timezone: str = ""
+    # Fork feature (stats page): auto = on for sites with node roles.
+    stats_page: str = "auto"
     # Fork feature (connection history): off, since it stores visitors' IP addresses.
     sessions_enabled: bool = False
     sessions_days: int = 90
@@ -363,6 +365,11 @@ def load_settings(path: Path) -> Settings:
         settings.timezone = timezone
     except (ZoneInfoNotFoundError, ValueError):
         log.warning("[history] timezone %r is not a known time zone; using the system's", timezone)
+    stats_page = history.get("stats_page", settings.stats_page).strip().lower()
+    if stats_page in {"auto", "yes", "no"}:
+        settings.stats_page = stats_page
+    else:
+        log.warning("[history] stats_page %r is not auto, yes or no; using auto", stats_page)
 
     sessions = parser["sessions"] if parser.has_section("sessions") else {}
     settings.sessions_enabled = sessions.get("enabled", "no").strip().lower() in {"yes", "true", "1"}

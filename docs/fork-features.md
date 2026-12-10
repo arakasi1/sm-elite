@@ -127,3 +127,10 @@ Generic branding hooks ([ADR 0003](adr/0003-fork-features-are-opt-in-and-general
 - **Phone layout** (sites with node roles): below 640 px the page runs repeater strip (two tiles wide), hub cards, Last heard, then Find a node and Favorites. Every control in them is at least 44 px tall (Move, Disconnect, Add, More, ✕, the Yes/Cancel questions, Undo, and the side panels' fields and buttons), and Move and Add open their picker as a sheet from the bottom of the screen. A site with no roles keeps today's phone page.
 - **Turn it on:** pick Daylight in **Theme** (admins can make it the site default); create `custom.css`; type a font name in a custom theme. The phone layout comes with node roles.
 - **Settings:** `stylesheet` in `[site]` (default `custom.css` beside `smelite.ini`). See [Themes](themes.md#site-stylesheet-and-fonts).
+
+## Stats page
+
+A **Stats** button at the top of the page opens a day, week, month or year of the daily totals, for everyone who can see the dashboard: per repeater, key-ups with kerchunks stacked, talk time and TX time, plus key-ups by day (or by month for a year); per hub, transmissions, talk time, outside talkers on the busiest day, transmissions by day, sessions by class and the busiest outside talkers (guests and members, by talk time, from connection history). "Compare with the previous period" sets each figure beside the period before, or the same stretch of it while the period is still running. Built only on the daily totals, so a year never scans Last heard. The talker list never carries an IP address or ISP, for any role. Charts are plain HTML and CSS.
+
+- **Turn it on:** on by default for sites with node roles; a site without roles sets `[history] stats_page = yes`. It needs Last heard on. A site without roles sees no change until it does.
+- **Settings** in `[history]`: `stats_page` (`auto`, the default: on with roles; `yes`; `no`). Sessions and talkers need `[sessions] enabled = yes`; with it off the page says so. Talkers cover only the sessions still kept (`[sessions] keep_days`, 90 by default). See [Stats](stats.md).

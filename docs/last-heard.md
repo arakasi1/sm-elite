@@ -51,6 +51,7 @@ Hub counts need [node roles](configuration.md#node-roles-labels-and-operators); 
 - **TX time** is read from each poll, which says only whether the transmitter is keyed at that moment: time between two polls counts in full when both saw it keyed, and half when one did. It is saved once a minute. Polls more than 5 s apart (an unreadable node, a stalled poll) add nothing.
 - **Restarts:** at startup, today's counts are recounted from Last heard, so they are right after a restart or a crash; TX time is not in Last heard and keeps its saved value. Earlier days are never recounted.
 - With node roles, each repeater tile shows today's key-ups, kerchunks and talk time, and each hub card today's transmissions and talk time.
+- The [Stats](stats.md) page shows them by day, week, month or year.
 
 To check the counts against app_rpt over a day, run `asterisk -rx "rpt stats 1990"` (with your node number) on the node shortly before midnight and compare it with the day's totals (`/api/totals?nodes=1990`). "TX time today" should be close to `tx_seconds`: both measure the transmitter. "Keyups today" counts the transmitter keying for any reason (network audio and IDs too), so it is higher than `keyups`, which counts only the node's own receiver. "Kerchunks today" uses app_rpt's own rule, not `kerchunk_seconds`. app_rpt resets its counts at midnight on the Asterisk host's clock, so set `timezone` to the same zone, or leave it blank on the same machine.
 

@@ -32,6 +32,7 @@ from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
 from .sessions import CLASSES as SESSION_CLASSES, PRIVATE as SESSION_PRIVATE, STATES as SESSION_STATES, public_view
 from .sessions import Private as SessionPrivate
+from .statspage import stats_on, stats_page
 from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
@@ -87,6 +88,7 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_get("/api/totals", totals)
     app.router.add_get("/api/sessions", sessions_list)
     app.router.add_get("/api/sessions.csv", sessions_csv)
+    app.router.add_get("/api/stats", stats_page)
     app.router.add_get("/api/directory", directory_search)
     app.router.add_get("/api/access", access_get)
     app.router.add_post("/api/access", access_post)
@@ -335,10 +337,11 @@ async def icon(request: web.Request) -> web.StreamResponse:
 
 
 # Fork feature (repeater strip): network.js and network.css hold the hub layout;
-# (manager verbs) verbs.js and verbs.css its controls; (connection history) sessions.js its page.
+# (manager verbs) verbs.js and verbs.css its controls; (connection history) sessions.js its page;
+# (stats page) statspage.js and stats.css.
 ASSETS = (
-    "js/theme.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/sessions.js", "js/app.js",
-    "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css",
+    "js/theme.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/sessions.js", "js/statspage.js", "js/app.js",
+    "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css", "css/stats.css",
 )
 
 
@@ -450,6 +453,7 @@ async def bootstrap(request: web.Request) -> web.Response:
         # Fork feature (node roles): whether the hub layout is on.
         "network": settings.has_roles(),
         "sessions": engine.sessions is not None,
+        "stats_page": engine.daily is not None and stats_on(settings),
         "groups": [
             # Fork feature (node roles): config order once roles are set.
             {"name": group.name, "nodes": sorted(group.nodes, key=settings.display_key), "system": group.system}
