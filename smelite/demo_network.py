@@ -8,11 +8,13 @@ node, outside talkers, IDs, and a kerchunk. Every snapshot is a function of
 the clock, so all nodes agree about the same moment.
 
 The repeaters' simulated AMI logins are read-only, so commands sent to them
-are refused the way a real read-only login refuses them.
+are refused the way a real read-only login refuses them. Link commands the hub
+accepts change a ``LiveLinks`` (one per Engine), so a Move shows on the page.
 """
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -72,6 +74,10 @@ class Link:
     mode: str = "Transceive"
     # Up only for this part of each VISIT_CYCLE; None means always up.
     window: tuple[float, float] | None = None
+    # When a link command made it (LiveLinks); None for the script's links.
+    made: float | None = None
+    # How long a made link shows as CONNECTING before it is established.
+    connecting: float = 0.0
 
     def up(self, now: float) -> bool:
         """Whether the link is up at ``now``: always, or inside its window of each visit cycle."""
@@ -80,7 +86,14 @@ class Link:
         start, end = self.window
         return start <= now % VISIT_CYCLE < end
 
+    def established(self, now: float) -> bool:
+        """Whether the link has finished connecting at ``now``."""
+        return self.made is None or now - self.made >= self.connecting
+
     def elapsed(self, now: float) -> int:
+        """How long the link has been up, in whole seconds, as app_rpt's link timer shows it."""
+        if self.made is not None:
+            return int(max(0.0, now - self.made))
         if self.window is None:
             return int(7200 + now % 86400)
         return int(now % VISIT_CYCLE - self.window[0])
@@ -135,8 +148,52 @@ def refuses(node: str | None) -> bool:
     return node in READ_ONLY
 
 
-def links_at(now: float) -> list[Link]:
-    return [link for link in LINKS if link.up(now)]
+def links_at(now: float, links: LiveLinks | None = None) -> list[Link]:
+    """The links up at ``now``: the script's, or ``links`` as link commands left them."""
+    return links.at(now) if links is not None else [link for link in LINKS if link.up(now)]
+
+
+LINK_COMMAND = re.compile(r"^rpt cmd (\S+) ilink (\d+)(?: (\S+))?$")
+LINK_MODES = {2: "Monitor", 3: "Transceive", 8: "Local Monitor"}
+
+
+class LiveLinks:
+    """The demo network's links as link commands change them; one per Engine.
+
+    It starts as the script's ``LINKS``. A connect (ilink 2, 3, 8 and their
+    permanent forms) adds a link that shows as CONNECTING for
+    ``connect_seconds``; a disconnect (1 or 11) drops it whichever side
+    dialed, and 6 drops all of the node's links. A part-time link that is
+    dropped stays dropped. Only commands to the network's nodes change anything.
+    """
+
+    def __init__(self, connect_seconds: float = 1.0, read_only: frozenset[str] = READ_ONLY):
+        self.links = list(LINKS)
+        self.connect_seconds = connect_seconds
+        self.read_only = read_only
+
+    def refuses(self, node: str | None) -> bool:
+        """Whether ``node``'s simulated AMI login is read-only."""
+        return node in self.read_only
+
+    def at(self, now: float) -> list[Link]:
+        """The links up at ``now``."""
+        return [link for link in self.links if link.up(now)]
+
+    def apply(self, command: str, local: str | None, now: float) -> None:
+        """Carry out a link command sent through ``local``'s login; anything else changes nothing."""
+        match = LINK_COMMAND.match(" ".join(command.split()))
+        if not match or match.group(1) not in NODES or match.group(1) != local:
+            return
+        node, code, other = match.group(1), int(match.group(2)), match.group(3)
+        between = [link for link in self.links if {link.caller, link.callee} == {node, other}]
+        if code == 6:
+            self.links = [link for link in self.links if node not in (link.caller, link.callee)]
+        elif code % 10 == 1 and other:
+            self.links = [link for link in self.links if link not in between]
+        elif code % 10 in LINK_MODES and other and not any(link.up(now) for link in between):
+            self.links = [link for link in self.links if link not in between]
+            self.links.append(Link(node, other, LINK_MODES[code % 10], made=now, connecting=self.connect_seconds))
 
 
 def _neighbors(node: str, links: list[Link]) -> list[str]:
@@ -157,10 +214,10 @@ class _Effect:
     keyed: set[tuple[str, str]]  # (node, the link its audio arrives on)
 
 
-def _spread(burst: Burst, at: float) -> _Effect:
+def _spread(burst: Burst, at: float, live: LiveLinks | None = None) -> _Effect:
     """What one burst keys across the network, with the links up at ``at``."""
     effect = _Effect(set(), set(), set(), set())
-    links = links_at(at)
+    links = [link for link in links_at(at, live) if link.established(at)]
     if burst.kind == "id":
         effect.tx.add(burst.node)
         effect.telemetry.add(burst.node)
@@ -202,13 +259,14 @@ def _bursts(now: float) -> list[tuple[float, float, Burst]]:
     return found
 
 
-def snapshot(node: str, now: float) -> dict[str, Any]:
+def snapshot(node: str, now: float, links: LiveLinks | None = None) -> dict[str, Any]:
+    """One of the network's nodes at ``now``, as ``build_snapshot`` would give it."""
     rx = tx = telemetry = False
     keyed: set[str] = set()
     since_key: dict[str, float] = {}
     since_unkey: dict[str, float] = {}
     for start, end, burst in _bursts(now):
-        effect = _spread(burst, start)
+        effect = _spread(burst, start, links)
         live = now < end
         if live:
             rx = rx or node in effect.rx
@@ -223,7 +281,8 @@ def snapshot(node: str, now: float) -> dict[str, Any]:
             else:
                 since_unkey[source] = min(since_unkey.get(source, now - end), now - end)
     conns = []
-    for link in links_at(now):
+    up = links_at(now, links)
+    for link in up:
         if node not in (link.caller, link.callee):
             continue
         other = link.callee if link.caller == node else link.caller
@@ -235,7 +294,7 @@ def snapshot(node: str, now: float) -> dict[str, Any]:
             "reconnects": 0,
             "direction": "OUT" if link.caller == node else "IN",
             "elapsed": _hms(up_for),
-            "state": "ESTABLISHED",
+            "state": "ESTABLISHED" if link.established(now) else "CONNECTING",
             "mode": link.mode,
             "ptt": other in keyed,
             "since_key": _heard(since_key.get(other), up_for),
@@ -256,7 +315,7 @@ def snapshot(node: str, now: float) -> dict[str, Any]:
         "vars": dict(VARS.get(node, {})),
         "conns": conns,
         "direct": len(conns),
-        "linked": _reachable(node, links_at(now)),
+        "linked": _reachable(node, up),
         "online": True,
         "error": None,
     }

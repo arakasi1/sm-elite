@@ -68,3 +68,20 @@ SM-Elite keeps a count for each day in `totals.db`, which is never pruned, so th
 
 - **Turn it on:** nothing to set (on by default, per [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md)); it needs Last heard on (`[history] enabled = yes`, the default). A site with no roles gets the counts per node through the API and sees no change on the page.
 - **Settings** in `[history]`: `timezone` (the zone days run in, such as `America/Denver`; blank, the default, uses the system's), `kerchunk_seconds` (default 1.5), `keep_days` (default now 90; a site set up by an older package has `keep_days = 30` written in its `smelite.ini` and keeps that until changed). The totals are in the "Last heard, daily totals and the action log" part of a [settings backup](backup.md). See [Last heard](last-heard.md#daily-totals).
+
+## Manager verbs: Move, Add, Remove, Disconnect, Undo
+
+With node roles set, operators and admins control the network from the strip and the hub cards, in the terms managers use, instead of app_rpt link codes.
+
+- **Move** (on a repeater tile) puts the repeater into another hub, or onto a node outside the network, replacing its hub link. It connects the new link permanently, waits until it is established, and only then drops the old one, so the repeater is never left off the air ([ADR 0002](adr/0002-moves-run-from-the-hub-until-the-gate-exists.md)). If the new link is refused or doesn't come up within 12 s, the attempt is cancelled and the old link is kept. Links to nodes outside the network are left alone; Disconnect drops those. A repeater with `exclusive = no` gets **Add** instead: the new hub is added and nothing is dropped.
+- **Add** (on a hub card) links a node into the hub: a favorite, a directory search result, or one of our repeaters (which is moved there).
+- **✕** (on a hub connection) drops that one connection. App clients, which have no node number, have no ✕.
+- **Disconnect** (on a repeater tile) drops all of the repeater's links. With `control = hub` it drops only the hubs' links to it, since only the hubs can be told to drop; links the repeater made itself (a partner's link to its own hub) stay.
+- When an action would leave a repeater in no hub (removing it from its last hub, Disconnect, Move onto an outside node), the page asks inline first: "Remove Ridge Hill from Hub? Yes / Cancel". Everything else runs on one click.
+- **Undo:** after a change, a toast offers Undo for 10 seconds. It reverses that user's last change (a monitor link comes back as a monitor link), reading the links again first. If someone has since moved a repeater the change moved, Undo is refused and logged as refused; if undoing would leave a repeater in no hub, it asks first, like the other verbs. Only the latest change can be undone, once.
+- The pickers list the hubs (or, for Add, our repeaters) first, then favorites, then a node directory search, as number · callsign · description. Links are always permanent; there is no checkbox.
+- **Who may act:** operators and admins, on nodes their account may control. A change must be allowed on every one of the site's nodes it touches: the repeater, the hub it joins and the hubs it leaves. Every action is logged with its result (`move`, `add to hub`, `remove from hub`, `disconnect repeater`, `undo`) and the link commands sent.
+- **Control mode:** with `control = direct` (the default) the commands go to the repeater's own AMI login, so the repeater dials. With `control = hub` the hub dials the repeater and the old hub drops it, for repeaters whose login is read-only; such a repeater can only be moved between hubs, since no hub can make it dial an outside node. In the hub demo the repeaters use `hub`.
+- The old control bar stays as it was for now.
+- **Turn it on:** give nodes a `role` in `nodes.ini`. With no roles the routes don't exist (404) and the page is unchanged.
+- **Settings** (per repeater in `nodes.ini`): `control` and `exclusive`. See [Configuration](configuration.md#node-roles-labels-and-operators).

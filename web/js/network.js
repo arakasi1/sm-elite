@@ -88,6 +88,7 @@ function tileFor(id) {
     <p class="tile-counts" hidden></p>
     <div class="tile-actions"></div>`;
   tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
+  fillTileVerbs(tile, id); // Fork feature (manager verbs): js/verbs.js
   insertInOrder($("strip"), tile, id, "repeater");
   paintTileCounts(tile);
   return tile;
@@ -133,6 +134,7 @@ function hubCardFor(id) {
       <tbody class="outside"></tbody>
     </table>`;
   card.querySelector(".hub-name").replaceChildren(...labelled(id, id));
+  fillHubVerbs(card, id); // Fork feature (manager verbs): js/verbs.js
   insertInOrder($("hub-cards"), card, id, "hub");
   paintHubCounts(card);
   return card;
@@ -193,6 +195,7 @@ function renderHubRow(card, hub, conn) {
       if (operator()) setLocalNode(hub);
       chooseTarget(id);
     });
+    fillRowVerbs(card, row, hub, id); // Fork feature (manager verbs): js/verbs.js
     if (kind === "outside") {
       card.querySelector("tbody.outside").append(row);
     } else {

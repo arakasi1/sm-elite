@@ -36,6 +36,7 @@ from .totals import DailyTotals, TotalsStore, zone
 from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
 from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
+from .verbs import Verbs
 
 log = logging.getLogger("smelite")
 
@@ -268,6 +269,13 @@ class Engine:
         )
         self.dvswitch = DVSwitch(settings.dvswitch_file, demo=settings.demo)
         self._demo_access: dict[tuple[str, str], dict[str, str]] = {}
+        # Fork feature (manager verbs): the hub demo's links, changed by the link commands it accepts.
+        self.demo_links = demo.demo_network.LiveLinks()
+        self.verbs = Verbs(
+            {node: settings.node_info(node) for node in settings.monitored_ids()},
+            run=lambda command, local: self.run_command(command, local),
+            read=lambda node: self._poll_node(node),
+        )
         self.hub = Hub()
         self.pool = AmiPool()
         self.stats = StatsCache()
@@ -597,7 +605,8 @@ class Engine:
 
     async def _poll_node(self, node_id: str) -> dict:
         if self.settings.demo:
-            snapshot = demo.snapshot(node_id)
+            # Fork feature (manager verbs): the demo's links, as link commands left them.
+            snapshot = demo.snapshot(node_id, links=self.demo_links)
             snapshot["tx"] = tx_state(snapshot)
             snapshot["status"] = node_status(snapshot["vars"])
             return snapshot
@@ -966,7 +975,8 @@ class Engine:
 
     async def run_command(self, command: str, local: str) -> str:
         if self.settings.demo:
-            return demo.command_result(command, local)
+            # Fork feature (manager verbs): link commands change the demo's links.
+            return demo.command_result(command, local, self.demo_links)
         cfg = self.settings.node_by_id(local)
         if cfg is None:
             raise AmiError("node is not configured")

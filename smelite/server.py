@@ -12,6 +12,7 @@ import re
 import shutil
 import socket
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -24,11 +25,12 @@ from .actions import DONE, FAILED, REFUSED, RESULTS
 from .admin import ASTERISK_ACTIONS, POWER_ACTIONS, AdminError
 from .ami import AmiError
 from .astdb import search_directory
-from .auth import setup_code, setup_code_matches
+from .auth import User, setup_code, setup_code_matches
 from .commands import NODE_RE, CommandError, action_command, check_command
 from .favorites import Favorite, add_favorite, list_files, load_file, remove_favorite, save_file
 from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
+from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
 
@@ -115,6 +117,9 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_post("/api/schedule/{id}/run", schedule_run)
     app.router.add_get("/api/commands", commands_list)
     app.router.add_post("/api/command", command)
+    # Fork feature (manager verbs).
+    for path, handler in VERB_ROUTES.items():
+        app.router.add_post(path, handler)
     app.router.add_get("/ws", websocket)
     for name in ICONS:
         app.router.add_get(f"/{name}", icon)
@@ -323,8 +328,11 @@ async def icon(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(path, headers={"Content-Type": ICONS[name], "Cache-Control": "public, max-age=86400"})
 
 
-# Fork feature (repeater strip): network.js and network.css hold the hub layout.
-ASSETS = ("js/theme.js", "js/network.js", "js/app.js", "css/app.css", "css/network.css")
+# Fork feature (repeater strip): network.js and network.css hold the hub layout;
+# (manager verbs) verbs.js and verbs.css its controls.
+ASSETS = (
+    "js/theme.js", "js/network.js", "js/verbs.js", "js/app.js", "css/app.css", "css/network.css", "css/verbs.css",
+)
 
 
 def _asset_version() -> str:
@@ -1574,6 +1582,84 @@ async def command(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "command": built, "detail": detail[:4000]})
 
 
+# Fork feature (manager verbs): Move, Add, Remove, Disconnect and Undo, only
+# when nodes have roles. The planning and the link commands live in verbs.py.
+
+def _verb_user(request: web.Request, node: str) -> User:
+    """The operator acting on ``node``; the verbs don't exist without roles."""
+    if not request.app["engine"].settings.has_roles():
+        raise web.HTTPNotFound(text=json.dumps({"error": "no hub network is configured"}), content_type="application/json")
+    return _access_node(request, node, "operator")
+
+
+async def _run_change(request: web.Request, action: str, user: User, change: Change, confirmed: bool) -> web.Response:
+    """Check the user may act on every node the change touches, ask first when it would strand a repeater, then do it."""
+    engine: Engine = request.app["engine"]
+    if not all(user.can_command(node) for node in change.touches):
+        raise web.HTTPForbidden(text=json.dumps({"error": "not allowed on this node"}), content_type="application/json")
+    if change.confirm and not confirmed:
+        return web.json_response({"ok": False, "confirm": change.confirm})
+    outcome = await engine.verbs.carry_out(change, user.name)
+    _log(request, action, node=change.node, target=change.target,
+         detail=" · ".join(filter(None, [*outcome.commands, outcome.error])), result=DONE if outcome.ok else FAILED)
+    return web.json_response({
+        "ok": outcome.ok,
+        "message": outcome.message,
+        "error": outcome.error,
+        "commands": outcome.commands,
+        "undo": UNDO_SECONDS if outcome.ok and change.undoable else 0,
+    })
+
+
+Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
+
+
+def _verb_route(action: str, plan: Callable[[Verbs, dict], Awaitable[Change]]) -> Handler:
+    """A POST handler that plans one verb from the request body and carries it out, logged as ``action``."""
+
+    async def handler(request: web.Request) -> web.Response:
+        engine: Engine = request.app["engine"]
+        body = await _json(request)
+        user = _verb_user(request, str(body.get("node") or "").strip())
+        change = await plan(engine.verbs, body)
+        return await _run_change(request, action, user, change, bool(body.get("confirm")))
+
+    return handler
+
+
+UNDO = "undo"
+
+
+async def network_undo(request: web.Request) -> web.Response:
+    """Undo the user's last change, after asking when it would leave a repeater in no hub."""
+    engine: Engine = request.app["engine"]
+    user = _require(request, "operator")
+    if not engine.settings.has_roles():
+        raise web.HTTPNotFound(text=json.dumps({"error": "no hub network is configured"}), content_type="application/json")
+    if user is None:
+        raise web.HTTPUnauthorized(text=json.dumps({"error": "operator required"}), content_type="application/json")
+    body = await _json(request) if request.body_exists else {}
+    change = await engine.verbs.undo(user.name)
+    return await _run_change(request, UNDO, user, change, bool(body.get("confirm")))
+
+
+# Each verb by route: its name in the action log, and how it is planned from the request body.
+VERBS: dict[str, tuple[str, Callable[[Verbs, dict], Awaitable[Change]]]] = {
+    "move": ("move", lambda verbs, body: verbs.move(body.get("node"), body.get("target"))),
+    "add": ("add to hub", lambda verbs, body: verbs.add(body.get("node"), body.get("target"))),
+    "remove": ("remove from hub", lambda verbs, body: verbs.remove(body.get("node"), body.get("target"))),
+    "disconnect": ("disconnect repeater", lambda verbs, body: verbs.disconnect(body.get("node"))),
+}
+VERB_ROUTES: dict[str, Handler] = {
+    **{f"/api/network/{name}": _verb_route(action, plan) for name, (action, plan) in VERBS.items()},
+    "/api/network/undo": network_undo,
+}
+# The same names for guard, which logs a refused verb under the name a success would have.
+VERB_LABELS: dict[Handler, str] = {
+    **{VERB_ROUTES[f"/api/network/{name}"]: action for name, (action, _plan) in VERBS.items()},
+    network_undo: UNDO,
+}
+
 async def websocket(request: web.Request) -> web.WebSocketResponse:
     engine: Engine = request.app["engine"]
     if engine.settings.public == "none" and request["user"] is None:
@@ -1665,6 +1751,7 @@ AUDIT_LABELS = {
     schedule_delete: "remove schedule",
     schedule_run: "run schedule",
     command: _command_label,
+    **VERB_LABELS,
 }
 # Logins log themselves; the rest are not actions.
 UNAUDITED = {login, logout, setup, favorites_watch, settings_inspect}

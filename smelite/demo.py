@@ -33,11 +33,12 @@ def _phase(now: float) -> int:
     return int(now) % 24
 
 
-def snapshot(node: str, now: float | None = None) -> dict[str, Any]:
+# Fork feature (manager verbs): ``links`` holds the hub demo's links that link commands changed.
+def snapshot(node: str, now: float | None = None, links: demo_network.LiveLinks | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     # Fork feature (hub demo network): its nodes come from demo_network.
     if node in demo_network.NODES:
-        return demo_network.snapshot(node, now)
+        return demo_network.snapshot(node, now, links)
     phase = _phase(now)
     if node == "1999":
         return {
@@ -151,7 +152,14 @@ def stats_for(node: str, now: float | None = None) -> Activity:
 refuses = demo_network.refuses
 
 
-def command_result(command: str, local: str | None = None) -> str:
-    if demo_network.refuses(local):
+def command_result(
+    command: str, local: str | None = None, links: demo_network.LiveLinks | None = None, now: float | None = None,
+) -> str:
+    """What Asterisk would answer; with ``links``, a link command to the hub network also takes effect."""
+    if links is not None:
+        if links.refuses(local):
+            return demo_network.REFUSED
+        links.apply(command, local, time.time() if now is None else now)
+    elif demo_network.refuses(local):
         return demo_network.REFUSED
     return f"OK: demo accepted `{command}`"

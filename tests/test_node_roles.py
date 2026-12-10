@@ -218,7 +218,7 @@ class BootstrapTests(BootstrapCase):
         self.assertEqual((event["role"], event["label"]), ("hub", "Event 1"))
         valley = next(node for node in data["nodes"] if node["id"] == "1996")
         self.assertEqual((valley["role"], valley["label"], valley["operator"]), ("repeater", "Valley", "VRA"))
-        self.assertEqual((valley["exclusive"], valley["control"]), (True, "direct"))
+        self.assertEqual((valley["exclusive"], valley["control"]), (True, "hub"))
 
 
 class BootstrapWithoutRolesTests(BootstrapCase):

@@ -26,8 +26,8 @@ These `nodes.ini` keys describe a linked network: hubs that other nodes join, an
 | `role` | `hub` or `repeater` | `hub`: a node others join, often with no radio of its own. `repeater`: a node with a radio that joins hubs. Any other value is ignored with a warning in the log. |
 | `label` | text | The name the page uses for the node, with its number kept beside it |
 | `operator` | text, e.g. `VRA` | For a repeater another group owns: shown as a tag after its label |
-| `exclusive` | `yes` (default) or `no` | Repeaters: `yes` means it should sit in at most one hub; `no` means it may sit in several. Either way, a repeater linked to several hubs is listed in all of them; the setting is read now and used by later network features |
-| `control` | `direct` (default) or `hub` | Repeaters: how later network actions reach it. `direct` uses the repeater's own AMI login; `hub` has the hubs dial and drop it, for repeaters whose login is read-only |
+| `exclusive` | `yes` (default) or `no` | Repeaters: `yes` means it should sit in at most one hub, so Move replaces its hub link; `no` means it may sit in several, and Move is offered as Add, dropping nothing. Either way, a repeater linked to several hubs is listed in all of them |
+| `control` | `direct` (default) or `hub` | Repeaters: how [Move, Remove and Disconnect](fork-features.md#manager-verbs-move-add-remove-disconnect-undo) reach it. `direct` sends the link commands to the repeater's own AMI login; `hub` has the hubs dial and drop it, for repeaters whose login is read-only (such a repeater can only move between hubs, and Disconnect drops only its hub links, leaving any links it made itself) |
 
 Once any node has a role:
 
@@ -38,6 +38,7 @@ Once any node has a role:
 - While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
 - Repeaters are polled every 0.4 s whatever their `pollinterval`, so short key-ups on their receivers are caught. Nodes are polled in one cycle, so the other nodes go at 0.4 s too.
 - Last heard reads by origin and hub: "Ridge Hill RF · in Hub" (see [Last heard](last-heard.md)).
+- Operators and admins get Move, Add, ✕ (remove) and Disconnect on the tiles and hub cards, with Undo ([manager verbs](fork-features.md#manager-verbs-move-add-remove-disconnect-undo)).
 
 Nodes listed in `multinodes` share their stanza's AMI login and have no section of their own. To give one a role or label, add a section named after its number with no `host`; it keeps using the login of the stanza that lists it, so there is still one AMI connection per host:
 
