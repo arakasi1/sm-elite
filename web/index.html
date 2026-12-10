@@ -310,6 +310,9 @@
     <form id="theme-editor" hidden>
       <h3 id="theme-editor-title">New custom theme</h3>
       <label>Name <input name="label" maxlength="40" required></label>
+      <!-- Fork feature (theme fonts) -->
+      <label>Font <input name="font" maxlength="60" pattern="[A-Za-z0-9][A-Za-z0-9 _\-]{0,59}" placeholder="Leave blank for the stock font" autocomplete="off"></label>
+      <p class="hint">A font family name. The site stylesheet can supply the font file; the page never fetches fonts from the internet.</p>
       <p class="hint">Changes show on the page as you pick them.</p>
       <fieldset class="scope">
         <legend>Page</legend>

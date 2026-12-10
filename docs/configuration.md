@@ -5,7 +5,7 @@
 | Section | Keys |
 | --- | --- |
 | `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `none` requires a login), `data_dir`, `demo`, `trusted_proxies` |
-| `[site]` | `title`, `callsign`, `location`, `welcome` |
+| `[site]` | `title`, `callsign`, `location`, `welcome`, `stylesheet` (the [site stylesheet](themes.md#site-stylesheet-and-fonts); default `custom.css` beside `smelite.ini`, so `/etc/sm-elite/custom.css`) |
 | `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive` and `control` ([below](#node-roles-labels-and-operators)) |
 | `[favorites]` | `directory` holding Supermon-style `favorites.ini` files |
 | `[commands]` | `file` with the command templates for the More commands menu |

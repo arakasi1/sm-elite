@@ -363,7 +363,7 @@ table.heard td.hub { white-space: nowrap; }
   padding: 0.05rem 0.5rem;
   border-radius: 999px;
   background: var(--danger);
-  color: #111;
+  color: var(--danger-ink, #111); /* Fork feature (light theme): set by theme.js for dark reds */
   font-size: 0.75rem;
   font-weight: 700;
   cursor: default;

@@ -3,6 +3,7 @@
 import asyncio
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from smelite import server
 from smelite.config import NodeConfig, NodeInfo, Settings, load_settings
@@ -171,7 +172,8 @@ class LiveViewTests(unittest.TestCase):
 
 class PageAssetsTests(unittest.TestCase):
     def test_the_strip_files_load_before_app_js_with_a_cache_stamp(self):
-        html = server.index(None).text
+        request = SimpleNamespace(app={"engine": SimpleNamespace(settings=Settings())})
+        html = server.index(request).text
         script = html.index('"js/network.js?v=')
         self.assertLess(script, html.index('"js/app.js?v='))
         self.assertIn('"css/network.css?v=', html)

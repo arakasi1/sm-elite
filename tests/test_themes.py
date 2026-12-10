@@ -36,12 +36,88 @@ class CleanTests(unittest.TestCase):
         self.assertEqual(cleaned["colors"]["keyed"], themes.DEFAULT_COLORS["keyed"])
         self.assertEqual(cleaned["colors"]["bg"], COLORS["bg"])
 
+    def test_custom_theme_carries_a_font(self):
+        cleaned = themes.clean({"id": "custom", "label": "Club", "colors": COLORS, "font": "  Open   Sans "})
+        self.assertEqual(cleaned["font"], "Open Sans")
+        self.assertNotIn("font", themes.clean({"id": "custom", "label": "Club", "colors": COLORS, "font": " "}))
+        self.assertNotIn("font", themes.clean({"id": "custom", "label": "Club", "colors": COLORS}))
+        self.assertEqual(themes.clean({"id": "light", "font": "Open Sans"}), {"id": "light"})
+
+    def test_bad_fonts_are_refused(self):
+        # The name lands in a CSS font-family list, so anything but a plain family name is refused.
+        for bad in ('Open Sans"; } body { x', "url(https://fonts.example/x)", "Sans;", "A" * 61, ["Open Sans"]):
+            with self.assertRaises(ValueError, msg=bad):
+                themes.clean({"id": "custom", "label": "Club", "colors": COLORS, "font": bad})
+
     def test_matches_the_browser_side(self):
         source = THEME_JS.read_text(encoding="utf-8")
         built_in = re.findall(r'^\s+id: "([a-z-]+)", label:', source, re.M)
         self.assertEqual(tuple(built_in), themes.BUILT_IN)
         keys = re.findall(r'\{ key: "([a-z-]+)", label:', source)
         self.assertEqual(sorted(keys), sorted(themes.COLOR_KEYS))
+        font = re.search(r"^const THEME_FONT = /\^(.+)\$/;$", source, re.M)
+        self.assertEqual(font.group(1), themes.FONT.pattern)
+
+
+def _built_in_colors(theme_id: str) -> dict[str, str]:
+    source = THEME_JS.read_text(encoding="utf-8")
+    block = re.search(rf'id: "{theme_id}", label: "[^"]+",\s*colors: \{{(.*?)\}},', source, re.S).group(1)
+    return {key.strip('"'): value for key, value in re.findall(r'("[a-z-]+"|[a-z]+): "(#[0-9a-f]{6})"', block)}
+
+
+def _luminance(color: str) -> float:
+    channels = []
+    for at in (1, 3, 5):
+        value = int(color[at:at + 2], 16) / 255
+        channels.append(value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast(a: str, b: str) -> float:
+    light, dark = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def _tint(color: str, percent: int, base: str) -> str:
+    """CSS color-mix(in srgb, color percent%, base)."""
+    mixed = [
+        round(int(color[at:at + 2], 16) * percent / 100 + int(base[at:at + 2], 16) * (100 - percent) / 100)
+        for at in (1, 3, 5)
+    ]
+    return "#" + "".join(f"{value:02x}" for value in mixed)
+
+
+class DaylightThemeTests(unittest.TestCase):
+    """Fork feature (light theme): the built-in Daylight theme meets WCAG AA where app.css uses its colors."""
+
+    def setUp(self):
+        self.colors = _built_in_colors("daylight")
+
+    def test_has_every_color(self):
+        self.assertEqual(sorted(self.colors), sorted(themes.COLOR_KEYS))
+
+    def test_text_meets_aa(self):
+        c = self.colors
+        pairs = [
+            ("text", c["text"], c["bg"]), ("text on panels", c["text"], c["bg-raise"]),
+            ("secondary text", c["muted"], c["bg-raise"]), ("secondary text on page", c["muted"], c["bg"]),
+            ("button text", c["accent-ink"], c["accent"]), ("links", c["accent"], c["bg-raise"]),
+        ]
+        # Status colors are text on panels, and on their own tint in the transmit banner and keyed rows.
+        for key in ("local", "network", "telemetry", "playback", "linked", "keyed", "danger", "heat"):
+            pairs.append((key, c[key], c["bg-raise"]))
+        for key in ("local", "network", "telemetry", "playback"):
+            pairs.append((f"{key} banner", c[key], _tint(c[key], 22, c["bg"])))
+        pairs.append(("keyed row", c["keyed"], _tint(c["keyed"], 24, c["bg-raise"])))
+        for name, fore, back in pairs:
+            self.assertGreaterEqual(_contrast(fore, back), 4.5, name)
+        self.assertGreaterEqual(_contrast(c["idle"], c["bg-raise"]), 3, "idle lamp")
+
+    def test_one_accent_means_on_the_air(self):
+        c = self.colors
+        self.assertEqual(c["local"], c["network"])
+        self.assertEqual(c["keyed"], c["local"])
+        self.assertNotEqual(c["accent"], c["local"])
 
 
 @web.middleware
@@ -95,6 +171,14 @@ class SiteThemeTests(AioHTTPTestCase):
         self.assertEqual((await self.post(self.ada, None)).status, 200)
         self.assertIsNone(self.engine.auth.get_setting("theme"))
         self.assertEqual([entry[2] for entry in self.recorded], ["Club", "stock dark"])
+
+    async def test_site_theme_keeps_its_font(self):
+        response = await self.post(self.ada, {"id": "custom", "label": "Club", "colors": COLORS, "font": "Open Sans"})
+        self.assertEqual((await response.json())["site_theme"]["font"], "Open Sans")
+        self.assertIn('"font": "Open Sans"', self.engine.auth.get_setting("theme"))
+        bad = await self.post(self.ada, {"id": "custom", "label": "Club", "colors": COLORS, "font": "x;}"})
+        self.assertEqual(bad.status, 400)
+        self.assertIn('"Open Sans"', self.engine.auth.get_setting("theme"))
 
     async def test_disconnect_first_default(self):
         denied = await self.client.post(

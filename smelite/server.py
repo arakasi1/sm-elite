@@ -126,6 +126,8 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_get("/ws", websocket)
     for name in ICONS:
         app.router.add_get(f"/{name}", icon)
+    # Fork feature (site stylesheet): custom.css and its fonts.
+    add_site_routes(app)
     if (WEB / "css").is_dir():
         app.router.add_static("/css", WEB / "css")
         app.router.add_static("/js", WEB / "js")
@@ -344,7 +346,7 @@ def _asset_version() -> str:
     return format(max(stamps, default=0), "x")
 
 
-def index(_request: web.Request) -> web.Response:
+def index(request: web.Request) -> web.Response:
     page = WEB / "index.html"
     if not page.is_file():
         return web.Response(text="dashboard files are missing", status=500)
@@ -352,7 +354,56 @@ def index(_request: web.Request) -> web.Response:
     html = page.read_text(encoding="utf-8")
     for name in ASSETS:
         html = html.replace(f'"{name}"', f'"{name}?v={version}"')
+    # Fork feature (site stylesheet): linked after the app's CSS.
+    html = _with_site_stylesheet(request, html)
     return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+# Fork feature (site stylesheet): a site's own CSS, linked after the app's when the
+# file exists (no file, no change), plus fonts from a fonts/ folder beside it.
+# Both are served from this origin; the CSP keeps the page from loading anything remote.
+FONT_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf"}
+FONT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+
+
+def add_site_routes(app: web.Application) -> None:
+    """Serve the site stylesheet and its fonts."""
+    app.router.add_get("/site/custom.css", site_stylesheet)
+    app.router.add_get("/site/fonts/{name}", site_font)
+
+
+def _site_stylesheet_path(request: web.Request) -> Path | None:
+    path = getattr(request.app["engine"].settings, "stylesheet", None)
+    return path if path is not None and path.is_file() else None
+
+
+def _with_site_stylesheet(request: web.Request, html: str) -> str:
+    path = _site_stylesheet_path(request)
+    if path is None:
+        return html
+    link = f'  <link rel="stylesheet" href="site/custom.css?v={path.stat().st_mtime_ns:x}">\n'
+    return html.replace("</head>", link + "</head>", 1)
+
+
+async def site_stylesheet(request: web.Request) -> web.StreamResponse:
+    """The site's own CSS, when the file exists."""
+    path = _site_stylesheet_path(request)
+    if path is None:
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-cache"})
+
+
+async def site_font(request: web.Request) -> web.StreamResponse:
+    """A font from the fonts folder beside the site stylesheet; only plain font file names."""
+    name = request.match_info["name"]
+    stylesheet = getattr(request.app["engine"].settings, "stylesheet", None)
+    kind = FONT_TYPES.get(Path(name).suffix.lower())
+    if stylesheet is None or kind is None or not FONT_NAME.fullmatch(name):
+        raise web.HTTPNotFound()
+    path = stylesheet.parent / "fonts" / name
+    if not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Content-Type": kind, "Cache-Control": "public, max-age=86400"})
 
 
 def _user_payload(user) -> dict | None:

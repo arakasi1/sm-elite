@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-BUILT_IN = ("dark", "light", "blue", "green", "seafoam", "neon-purple")
+# Fork feature (light theme): "daylight" is the fork's light theme; the rest are upstream's, unchanged.
+BUILT_IN = ("dark", "light", "blue", "green", "seafoam", "neon-purple", "daylight")
 COLOR_KEYS = (
     "bg", "bg-raise", "line", "text", "muted", "accent", "accent-ink",
     "local", "network", "telemetry", "playback", "idle", "linked", "keyed", "danger", "heat",
@@ -23,6 +24,10 @@ DEFAULT_COLORS = {
     "danger": "#e15d5d",
 }
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
+# Fork feature (theme fonts): a custom theme may name a font family, which goes
+# into a CSS font-family list, so only plain family names are allowed.
+# web/js/theme.js has the same pattern as THEME_FONT.
+FONT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,59}")
 
 
 def clean(value: Any) -> dict | None:
@@ -48,7 +53,24 @@ def clean(value: Any) -> dict | None:
             raise ValueError("a custom theme needs every color as #rrggbb")
         cleaned[key] = raw.lower()
     label = " ".join(str(value.get("label") or "").split())[:40] or "Custom"
-    return {"id": "custom", "label": label, "colors": cleaned}
+    # Fork feature (theme fonts): a custom theme may carry a font family.
+    theme = {"id": "custom", "label": label, "colors": cleaned}
+    font = clean_font(value.get("font"))
+    if font:
+        theme["font"] = font
+    return theme
+
+
+def clean_font(value: Any) -> str:
+    """A custom theme's font family name with spaces tidied, or "" for none."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("a theme font is a family name")
+    name = " ".join(value.split())
+    if name and not FONT.fullmatch(name):
+        raise ValueError("a theme font is a family name of letters, digits, spaces and hyphens")
+    return name
 
 
 def label(theme: dict | None) -> str:

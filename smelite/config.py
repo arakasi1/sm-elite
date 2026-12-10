@@ -93,6 +93,8 @@ class Settings:
     callsign: str = ""
     location: str = ""
     welcome: str = ""
+    # Fork feature (site stylesheet): served after the app's CSS when the file exists.
+    stylesheet: Path = Path("config/custom.css")
     nodes_file: Path = Path("config/nodes.ini")
     favorites_dir: Path = Path("config")
     commands_file: Path = Path("config/commands.ini")
@@ -313,6 +315,8 @@ def load_settings(path: Path) -> Settings:
     settings.callsign = site.get("callsign", "").strip()
     settings.location = site.get("location", "").strip()
     settings.welcome = site.get("welcome", "").strip()
+    # Fork feature (site stylesheet).
+    settings.stylesheet = resolve(site.get("stylesheet", "").strip() or "custom.css")
 
     nodes = parser["nodes"] if parser.has_section("nodes") else {}
     settings.nodes_file = resolve(nodes.get("file", "nodes.ini"))

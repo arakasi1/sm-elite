@@ -72,12 +72,30 @@ const BUILT_IN_THEMES = [
       playback: "#ff77cc", linked: "#00ff88", keyed: "#ffaa00", heat: "#ff5500", idle: "#6b5a80", danger: "#ff0066",
     },
   },
+  // Fork feature (light theme): quiet ink and paper; one cobalt means "on the air" (local, network, keyed);
+  // red is kept for errors. tests/test_themes.py checks it against WCAG AA where app.css uses each color.
+  {
+    id: "daylight", label: "Daylight",
+    colors: {
+      bg: "#f4f4f1", "bg-raise": "#ffffff", line: "#d9d9d3", text: "#1a1e23", muted: "#5a6069",
+      accent: "#27323d", "accent-ink": "#ffffff", local: "#0a52a0", network: "#0a52a0", telemetry: "#594a85",
+      playback: "#843862", linked: "#24603f", keyed: "#0a52a0", heat: "#8c2a1d", idle: "#8a9097", danger: "#b3261e",
+    },
+  },
 ];
 
 const THEME_KEY = "smelite-theme";
 const CUSTOM_THEMES_KEY = "smelite-custom-themes";
 const SITE_THEME_KEY = "smelite-site-theme";
 const HEX_COLOR = /^#[0-9a-f]{6}$/;
+// Fork feature (theme fonts): a custom theme may name a font family (smelite/themes.py FONT has the same pattern).
+const THEME_FONT = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$/;
+const STOCK_SANS = '"Segoe UI", "Liberation Sans", "DejaVu Sans", sans-serif';
+
+function validFont(font) {
+  const name = String(font || "").split(/\s+/).filter(Boolean).join(" ");
+  return THEME_FONT.test(name) ? name : "";
+}
 
 function validColors(colors) {
   if (!colors || typeof colors !== "object") return null;
@@ -104,18 +122,18 @@ function customThemes() {
   const list = readJson(CUSTOM_THEMES_KEY, []);
   if (!Array.isArray(list)) return [];
   return list
-    .map((item) => ({ id: String(item?.id || ""), label: String(item?.label || "Custom"), colors: validColors(item?.colors), custom: true }))
+    .map((item) => ({ id: String(item?.id || ""), label: String(item?.label || "Custom"), colors: validColors(item?.colors), font: validFont(item?.font), custom: true }))
     .filter((item) => item.id && item.colors);
 }
 
 function saveCustomThemes(list) {
-  localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(list.map(({ id, label, colors }) => ({ id, label, colors }))));
+  localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(list.map(({ id, label, colors, font }) => ({ id, label, colors, ...(font ? { font } : {}) }))));
 }
 
 function siteTheme(site = readJson(SITE_THEME_KEY, null)) {
   if (site?.id === "custom") {
     const colors = validColors(site.colors);
-    if (colors) return { id: "site", label: site.label || "Custom", colors };
+    if (colors) return { id: "site", label: site.label || "Custom", colors, font: validFont(site.font) };
   }
   return BUILT_IN_THEMES.find((theme) => theme.id === site?.id) || BUILT_IN_THEMES[0];
 }
@@ -149,6 +167,16 @@ function applyTheme(theme) {
   root.dataset.theme = scheme;
   root.style.setProperty("color-scheme", scheme);
   root.style.setProperty("--shadow", scheme === "light" ? "0 8px 24px rgba(28, 42, 51, 0.08)" : "0 10px 30px rgba(0, 0, 0, 0.25)");
+  // Fork feature (theme fonts): the theme's font leads the stock list; app.css's own --sans is used without one.
+  const font = validFont(theme.font);
+  if (font) root.style.setProperty("--sans", `"${font}", ${STOCK_SANS}`);
+  else root.style.removeProperty("--sans");
+  // Fork feature (light theme): ink for text on a dark --danger; app.css falls back to the stock #111,
+  // which upstream's built-in themes keep as they are.
+  const upstream = ["dark", "light", "blue", "green", "seafoam", "neon-purple"].includes(theme.id);
+  if (!upstream && contrast("#111111", theme.colors.danger) < 4.5 && contrast("#ffffff", theme.colors.danger) >= 4.5) {
+    root.style.setProperty("--danger-ink", "#ffffff");
+  } else root.style.removeProperty("--danger-ink");
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme.colors.bg);
 }
 
@@ -156,7 +184,7 @@ applyTheme(chosenTheme());
 
 // The Theme dialog. Uses $, api, and state from app.js.
 
-const theme_state = { editing: null, draft: null };
+const theme_state = { editing: null, draft: null, font: "" };
 
 function rememberSiteTheme(site) {
   if (site) localStorage.setItem(SITE_THEME_KEY, JSON.stringify(site));
@@ -250,7 +278,7 @@ function themeInputs(group) {
     input.name = item.key;
     input.addEventListener("input", () => {
       theme_state.draft[item.key] = input.value;
-      applyTheme({ colors: theme_state.draft });
+      applyTheme({ colors: theme_state.draft, font: theme_state.font });
       checkContrast();
     });
     label.append(input, ` ${item.label}`);
@@ -275,11 +303,13 @@ function editTheme(theme) {
   const form = $("theme-editor");
   theme_state.editing = theme?.custom ? theme.id : null;
   theme_state.draft = { ...(theme || chosenTheme()).colors };
+  theme_state.font = validFont((theme || chosenTheme()).font);
   form.label.value = theme?.custom ? theme.label : `${(theme || chosenTheme()).label} copy`;
+  form.font.value = theme_state.font;
   for (const { key } of THEME_COLORS) form.elements[key].value = theme_state.draft[key];
   $("theme-editor-title").textContent = theme?.custom ? `Edit ${theme.label}` : "New custom theme";
   form.hidden = false;
-  applyTheme({ colors: theme_state.draft });
+  applyTheme({ colors: theme_state.draft, font: theme_state.font });
   checkContrast();
   themeStatus("");
   form.scrollIntoView({ block: "nearest" });
@@ -289,12 +319,13 @@ function closeEditor() {
   $("theme-editor").hidden = true;
   theme_state.editing = null;
   theme_state.draft = null;
+  theme_state.font = "";
   applyTheme(chosenTheme());
 }
 
-function addCustomTheme(label, colors, id = null) {
+function addCustomTheme(label, colors, id = null, font = "") {
   const list = customThemes();
-  const theme = { id: id || `custom-${Date.now().toString(36)}`, label: label.trim().slice(0, 40) || "Custom", colors, custom: true };
+  const theme = { id: id || `custom-${Date.now().toString(36)}`, label: label.trim().slice(0, 40) || "Custom", colors, font: validFont(font), custom: true };
   const at = list.findIndex((item) => item.id === theme.id);
   if (at >= 0) list[at] = theme;
   else list.push(theme);
@@ -305,7 +336,7 @@ function addCustomTheme(label, colors, id = null) {
 
 function saveTheme(event) {
   event.preventDefault();
-  const theme = addCustomTheme(event.target.label.value, { ...theme_state.draft }, theme_state.editing);
+  const theme = addCustomTheme(event.target.label.value, { ...theme_state.draft }, theme_state.editing, theme_state.font);
   closeEditor();
   renderThemes();
   themeStatus(`Saved ${theme.label} and switched to it.`);
@@ -322,7 +353,7 @@ function deleteTheme(theme) {
 }
 
 function exportTheme(theme) {
-  const blob = new Blob([JSON.stringify({ format: "sm-elite-theme", version: 1, label: theme.label, colors: theme.colors }, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ format: "sm-elite-theme", version: 1, label: theme.label, colors: theme.colors, ...(theme.font ? { font: theme.font } : {}) }, null, 2)], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = `${theme.label.replace(/[^A-Za-z0-9_-]+/g, "-").toLowerCase() || "theme"}.sm-elite-theme.json`;
@@ -337,7 +368,7 @@ async function importTheme(file) {
     const data = JSON.parse(await file.text());
     const colors = validColors(data?.colors);
     if (!colors) throw new Error("bad colors");
-    const theme = addCustomTheme(String(data.label || file.name.replace(/\..*$/, "")), colors);
+    const theme = addCustomTheme(String(data.label || file.name.replace(/\..*$/, "")), colors, null, data.font);
     applyTheme(theme);
     renderThemes();
     themeStatus(`Imported ${theme.label} and switched to it.`);
@@ -348,7 +379,10 @@ async function importTheme(file) {
 
 async function setSiteTheme(theme) {
   let body = null;
-  if (theme) body = theme.custom || theme.id === "site" ? { id: "custom", label: theme.label, colors: theme.colors } : { id: theme.id };
+  if (theme) {
+    body = theme.custom || theme.id === "site" ? { id: "custom", label: theme.label, colors: theme.colors } : { id: theme.id };
+    if (body.id === "custom" && theme.font) body.font = theme.font;
+  }
   try {
     const result = await api("/api/site/theme", { method: "POST", body: { theme: body } });
     state.boot.site_theme = result.site_theme;
@@ -381,6 +415,10 @@ function wireThemes() {
   });
   $("theme-new").addEventListener("click", () => editTheme(null));
   $("theme-editor").addEventListener("submit", saveTheme);
+  $("theme-editor").font.addEventListener("input", (event) => {
+    theme_state.font = validFont(event.target.value);
+    applyTheme({ colors: theme_state.draft, font: theme_state.font });
+  });
   $("theme-editor-cancel").addEventListener("click", closeEditor);
   $("theme-import").addEventListener("click", () => $("theme-import-file").click());
   $("theme-import-file").addEventListener("change", (event) => {
