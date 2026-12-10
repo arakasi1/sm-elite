@@ -20,7 +20,7 @@ from typing import Any
 import aiohttp
 
 from . import access, demo
-from .actions import ActionLog
+from .actions import DONE, FAILED, REFUSED, ActionLog
 from .commands import action_command, check_command
 from .schedule import ACTIONS, Job, ScheduleStore, due_minutes
 from .admin import ASTERISK_ACTIONS, AdminTools
@@ -616,6 +616,8 @@ class Engine:
             target=what,
             detail=" · ".join(filter(None, [job.note, result])),
             peer=peer,
+            # Fork feature (action log): a skipped job is refused, one Asterisk rejected failed.
+            result=REFUSED if result.startswith("skipped") else FAILED if result.startswith("failed") else DONE,
         )
         return result
 

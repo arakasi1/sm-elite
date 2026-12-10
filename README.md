@@ -48,7 +48,7 @@ Everything is original code, apart from the node status updater, which comes fro
 - **System**: OS, CPU, memory, disks, temperature, addresses, service status, AllStar packages, and the Asterisk database.
 - **[Schedule](docs/schedule.md)**: connect, monitor, or disconnect a link, play a saved announcement, or run a command from `commands.ini` at a set time on chosen days of the week, or once on a date. Handy for linking to a net and dropping it afterwards.
 - **[Admin](docs/admin.md)**: reload or restart Asterisk, reboot or power off the server, edit `rpt.conf`, `iax.conf`, `extensions.conf`, and SM-Elite's own `asdb.txt` and `node_info.ini` with automatic backups, compare and restore backups, read the Asterisk log, and download or restore a [settings backup](docs/backup.md).
-- **[Action log](docs/action-log.md)**: admins see who connected, disconnected, announced, scheduled, edited a file, or logged in, when, and from where.
+- **[Action log](docs/action-log.md)**: admins see who connected, disconnected, announced, scheduled, edited a file, or logged in, when, from where, and whether it was done, refused, or failed, with filters, search and CSV export.
 - **[Users](docs/users.md)**: viewers watch, operators control nodes (optionally limited to certain node numbers), and admins also manage users and the admin tools. Everyone can change their own password under **Account**.
 
 ## Documentation
@@ -64,7 +64,7 @@ Everything is original code, apart from the node status updater, which comes fro
 | [DVSwitch](docs/dvswitch.md) | bridges, networks, talkgroups, and the supermon-ng import |
 | [Schedule](docs/schedule.md) | timed and one-time actions |
 | [Themes](docs/themes.md) | built-in and custom themes, the site default |
-| [Action log](docs/action-log.md) | what is recorded and for how long |
+| [Action log](docs/action-log.md) | what is recorded, results, filters and CSV, and for how long |
 | [Admin tools](docs/admin.md) | the Admin page and how SM-Elite gets root access |
 | [Settings backup](docs/backup.md) | downloading and restoring config, users, and history |
 | [Fork features](docs/fork-features.md) | what this fork adds to upstream SM-Elite and how to turn each feature on |

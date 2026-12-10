@@ -180,6 +180,7 @@ class StoreAndRunTests(unittest.TestCase):
         self.assertTrue(result.startswith("ran rpt cmd 546051 ilink 3 27339"), result)
         (entry,) = self.log.recent()
         self.assertEqual((entry["user"], entry["action"], entry["node"]), ("op", "scheduled connect", "546051"))
+        self.assertEqual(entry["result"], "done")
         self.assertEqual(self.store.get(saved.id).last_result, result)
 
     def test_edit_keeps_history_and_turns_the_job_back_on(self):
@@ -226,6 +227,17 @@ class StoreAndRunTests(unittest.TestCase):
         self.assertIn("may not control", asyncio.run(self.engine.run_scheduled(saved)))
         self.auth.delete_user("op")
         self.assertIn("was removed", asyncio.run(self.engine.run_scheduled(saved)))
+        self.assertEqual([entry["result"] for entry in self.log.recent()], ["refused", "refused"])
+
+    def test_a_job_asterisk_rejects_is_logged_as_failed(self):
+        saved = self.store.add(check(job()))
+
+        async def rejected(command, local):
+            return "Error: no such node"
+
+        self.engine.run_command = rejected
+        self.assertTrue(asyncio.run(self.engine.run_scheduled(saved)).startswith("failed"))
+        self.assertEqual(self.log.recent()[0]["result"], "failed")
 
 
 if __name__ == "__main__":

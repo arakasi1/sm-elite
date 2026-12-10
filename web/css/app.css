@@ -269,6 +269,11 @@ pre.sys-pre { white-space: pre-wrap; font-size: 0.78rem; margin: 0; overflow-wra
 .admin-actions button { width: 100%; }
 .file-bar { display: flex; gap: 0.5rem; align-items: center; margin: 0.6rem 0; flex-wrap: wrap; }
 .file-bar select { flex: 1; min-width: 10rem; }
+/* Fork feature (action log): filters and results. */
+.actions-bar select { min-width: 8rem; }
+#actions-filter { flex: 1; width: auto; }
+td.result-refused { color: var(--keyed); }
+td.result-failed { color: var(--danger); font-weight: 700; }
 #admin-text, pre.log {
   width: 100%;
   box-sizing: border-box;

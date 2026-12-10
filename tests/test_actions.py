@@ -1,3 +1,6 @@
+import csv
+import io
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,8 +10,20 @@ from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
 
 from smelite.actions import ActionLog
+from smelite.ami import AmiError
+from smelite.astdb import NodeDirectory
 from smelite.auth import AuthStore
-from smelite.server import login
+from smelite.config import NodeConfig, Settings
+from smelite.monitor import Engine
+from smelite.server import access_post, actions_csv, actions_list, command, guard, login
+
+# actions.db as 0.2.24 and earlier created it, before results.
+OLD_SCHEMA = """
+CREATE TABLE actions (
+    id INTEGER PRIMARY KEY, at REAL NOT NULL, user TEXT NOT NULL, peer TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL, node TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
+);
+"""
 
 
 class ActionLogTests(unittest.TestCase):
@@ -46,6 +61,96 @@ class ActionLogTests(unittest.TestCase):
         (row,) = self.log.recent()
         self.assertNotIn("\n", row["detail"])
         self.assertLessEqual(len(row["detail"]), 200)
+
+    def test_each_entry_has_a_result(self):
+        self.log.add("op", "connect", now=1000.0)
+        self.log.add("op", "connect", result="refused", now=1001.0)
+        self.log.add("op", "connect", result="failed", now=1002.0)
+        self.log.add("op", "connect", result="nonsense", now=1003.0)
+        self.assertEqual([row["result"] for row in self.log.recent()], ["failed", "failed", "refused", "done"])
+
+    def test_old_file_gains_results_and_failed_logins_are_marked(self):
+        path = Path(self.tmp.name) / "old.db"
+        db = sqlite3.connect(path)
+        db.executescript(OLD_SCHEMA)
+        db.execute("INSERT INTO actions (at, user, action) VALUES (1000, 'owner', 'login failed')")
+        db.execute("INSERT INTO actions (at, user, action) VALUES (1001, 'owner', 'log in')")
+        db.commit()
+        db.close()
+        old = ActionLog(path)
+        self.addCleanup(old.close)
+        self.assertEqual([(row["action"], row["result"]) for row in old.recent()],
+                         [("log in", "done"), ("login failed", "failed")])
+        old._init()
+        self.assertEqual(len(old.recent()), 2)
+
+    def test_restoring_an_old_backup_brings_the_schema_up_to_date(self):
+        path = Path(self.tmp.name) / "backup.db"
+        db = sqlite3.connect(path)
+        db.executescript(OLD_SCHEMA)
+        db.execute("INSERT INTO actions (at, user, action) VALUES (1000, 'owner', 'login failed')")
+        db.commit()
+        db.close()
+        self.log.add("op", "connect", now=900.0)
+        self.log.restore_from(path)
+        self.assertEqual([(row["action"], row["result"]) for row in self.log.recent()], [("login failed", "failed")])
+        self.log.add("op", "connect", result="refused", now=2000.0)
+        self.assertEqual(self.log.recent(1)[0]["result"], "refused")
+
+    def fill(self):
+        self.log.add("ada", "log in", peer="10.0.0.5", now=1000.0)
+        self.log.add("op", "connect", node="1998", target="2000", now=2000.0)
+        self.log.add("op", "connect", node="1999", target="2000", result="refused", detail="not allowed on this node", now=3000.0)
+        self.log.add("ada", "speak", node="1998", detail="Net at 100% tonight_", now=4000.0)
+        self.log.add("op", "disconnect", node="1998", target="2000", result="failed", now=5000.0)
+
+    def targets(self, **filters):
+        return [(row["user"], row["action"], row["at"]) for row in self.log.recent(**filters)]
+
+    def test_filters_combine(self):
+        self.fill()
+        self.assertEqual(self.targets(user="op", node="1998"),
+                         [("op", "disconnect", 5000.0), ("op", "connect", 2000.0)])
+        self.assertEqual(self.targets(action="connect", result="refused"), [("op", "connect", 3000.0)])
+        self.assertEqual(self.targets(since=3000.0), [("op", "disconnect", 5000.0), ("ada", "speak", 4000.0),
+                                                      ("op", "connect", 3000.0)])
+        self.assertEqual(self.targets(user="nobody"), [])
+
+    def test_search_matches_every_word_anywhere(self):
+        self.fill()
+        self.assertEqual(self.targets(query="10.0.0.5"), [("ada", "log in", 1000.0)])
+        self.assertEqual(self.targets(query="OP 1999"), [("op", "connect", 3000.0)])
+        self.assertEqual(self.targets(query="allowed op"), [("op", "connect", 3000.0)])
+
+    def test_search_wildcards_are_literal(self):
+        self.fill()
+        self.assertEqual(self.targets(query="100%"), [("ada", "speak", 4000.0)])
+        self.assertEqual(self.targets(query="%"), [("ada", "speak", 4000.0)])
+        self.assertEqual(self.targets(query="_"), [("ada", "speak", 4000.0)])
+
+    def test_paging_keeps_the_filters(self):
+        for n in range(5):
+            self.log.add("op", "connect", now=1000.0 + n)
+            self.log.add("ada", "connect", now=1000.0 + n)
+        page = self.log.recent(2, user="op")
+        older = self.log.recent(10, page[-1]["at"], page[-1]["id"], user="op")
+        self.assertEqual([row["at"] for row in page + older], [1004.0, 1003.0, 1002.0, 1001.0, 1000.0])
+        self.assertEqual({row["user"] for row in older}, {"op"})
+
+    def test_choices_list_what_is_in_the_range(self):
+        self.fill()
+        self.assertEqual(self.log.choices(), {
+            "users": ["ada", "op"], "actions": ["connect", "disconnect", "log in", "speak"], "nodes": ["1998", "1999"],
+        })
+        self.assertEqual(self.log.choices(since=4500.0), {"users": ["op"], "actions": ["disconnect"], "nodes": ["1998"]})
+
+    def test_export_has_every_matching_row_newest_first(self):
+        for n in range(1500):
+            self.log.add("op", "connect", now=1000.0 + n)
+        self.log.add("ada", "speak", now=9000.0)
+        rows = list(self.log.export(user="op"))
+        self.assertEqual(len(rows), 1500)
+        self.assertEqual((rows[0]["at"], rows[-1]["at"]), (2499.0, 1000.0))
 
     def test_old_entries_are_pruned(self):
         day = 86400
@@ -92,6 +197,177 @@ class LoginLogTests(AioHTTPTestCase):
             ("", "login failed", "unknown username"),
             ("owner", "log in", ""),
         ])
+
+
+class AuditHttpTests(AioHTTPTestCase):
+    """The real guard, action log and session cookies around a demo engine."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = Settings(demo=True, data_dir=data)
+        settings.nodes = [NodeConfig(node=node, host="demo", port=0, user="demo", password="") for node in ("1998", "1999")]
+        auth = AuthStore(data / "smelite.db")
+        auth.create_user("ada", "long-password", "admin")
+        auth.create_user("op", "long-password", "operator", ["1998"])
+        auth.create_user("vic", "long-password", "viewer")
+        self.log = ActionLog(data / "actions.db")
+        directory = NodeDirectory(data / "astdb.txt", data / "asdb.txt", "", 15)
+        self.engine = Engine(settings, auth, directory, None, self.log, None)
+        self.tokens = {name: auth.create_session(auth.get_user(name)) for name in ("ada", "op", "vic")}
+        app = web.Application(middlewares=[guard])
+        app["engine"] = self.engine
+        app.router.add_post("/api/login", login)
+        app.router.add_post("/api/command", command)
+        app.router.add_post("/api/access", access_post)
+        app.router.add_get("/api/actions", actions_list)
+        app.router.add_get("/api/actions.csv", actions_csv)
+
+        async def gzip_blob(_request):
+            return web.Response(body=b"\x1f\x8b\x08\x00\xff", content_type="application/gzip")
+
+        app.router.add_post("/api/blob", gzip_blob)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        await self.engine.close()
+        self.engine.auth.close()
+        self.tmp.cleanup()
+
+    def as_user(self, name):
+        return {"Cookie": f"smelite={self.tokens[name]}"} if name else {}
+
+    def entries(self):
+        return [(row["user"], row["action"], row["node"], row["result"]) for row in reversed(self.log.recent())]
+
+    async def test_failed_and_successful_logins_are_logged_with_the_address(self):
+        await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
+        await self.client.post("/api/login", json={"username": "op", "password": "long-password"})
+        self.assertEqual(self.entries(), [("op", "login failed", "", "failed"), ("op", "log in", "", "done")])
+        self.assertTrue(all(row["peer"] for row in self.log.recent()))
+
+    async def test_rate_limited_logins_add_no_rows(self):
+        for _ in range(12):
+            await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
+        self.assertEqual(len(self.log.recent()), 8)
+
+    async def test_a_done_action_is_logged_once(self):
+        body = {"node": "1998", "action": "connect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.entries(), [("op", "connect", "1998", "done")])
+
+    async def test_an_operator_outside_their_nodes_is_logged_as_refused(self):
+        body = {"node": "1999", "action": "connect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 403)
+        (row,) = self.log.recent()
+        self.assertEqual((row["user"], row["action"], row["node"], row["target"], row["result"]),
+                         ("op", "connect", "1999", "2000", "refused"))
+        self.assertEqual(row["detail"], "not allowed on this node")
+
+    async def test_a_raised_refusal_is_logged_with_the_same_action_name(self):
+        body = {"node": "1999", "list": "deny", "action": "add", "target": "2000"}
+        # Changing a list needs admin; the handler raises rather than returns.
+        response = await self.client.post("/api/access", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 401)
+        await self.client.post("/api/access", json={**body, "node": "1998"}, headers=self.as_user("ada"))
+        self.assertEqual(self.entries(), [("op", "deny list add", "1999", "refused"), ("ada", "deny list add", "1998", "done")])
+
+    async def test_a_viewer_is_refused_and_logged(self):
+        body = {"node": "1998", "action": "disconnect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("vic"))
+        self.assertEqual(response.status, 401)
+        self.assertEqual(self.entries(), [("vic", "disconnect", "1998", "refused")])
+
+    async def test_bad_input_is_refused(self):
+        body = {"node": "1998", "action": "connect", "target": "x;reboot"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 400)
+        self.assertEqual(self.entries(), [("op", "connect", "1998", "refused")])
+
+    async def test_binary_responses_pass_through(self):
+        response = await self.client.post("/api/blob", json={}, headers=self.as_user("ada"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.read(), b"\x1f\x8b\x08\x00\xff")
+
+    async def test_anonymous_refusals_are_not_stored(self):
+        body = {"node": "1998", "action": "connect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body)
+        self.assertEqual(response.status, 401)
+        self.assertEqual(self.entries(), [])
+
+    async def test_an_asterisk_error_is_logged_as_failed(self):
+        async def broken(command, local):
+            raise AmiError("connection refused")
+
+        self.engine.run_command = broken
+        body = {"node": "1998", "action": "connect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 502)
+        (row,) = self.log.recent()
+        self.assertEqual((row["action"], row["result"]), ("connect", "failed"))
+        self.assertIn("connection refused", row["detail"])
+
+    async def test_a_command_asterisk_answers_with_an_error_is_logged_as_failed(self):
+        async def rejected(command, local):
+            return "Error: no such node"
+
+        self.engine.run_command = rejected
+        body = {"node": "1998", "action": "connect", "target": "2000"}
+        response = await self.client.post("/api/command", json=body, headers=self.as_user("op"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.entries(), [("op", "connect", "1998", "failed")])
+        self.assertIn("no such node", self.log.recent()[0]["detail"])
+
+    def fill(self):
+        self.log.add("ada", "log in", peer="10.0.0.5")
+        self.log.add("op", "connect", node="1998", target="2000")
+        self.log.add("op", "connect", node="1999", target="2000", result="refused", detail="not allowed on this node")
+        self.log.add("op", "speak", node="1998", detail="=HYPERLINK(\"http://x\")")
+        self.log.add("op", "connect", node="1998", target="2001", now=1000.0)
+
+    async def test_admins_filter_and_search(self):
+        self.fill()
+        response = await self.client.get("/api/actions?user=op&action=connect&hours=1", headers=self.as_user("ada"))
+        self.assertEqual(response.status, 200)
+        data = await response.json()
+        self.assertEqual([(row["node"], row["result"]) for row in data["items"]], [("1999", "refused"), ("1998", "done")])
+        self.assertEqual(data["choices"]["users"], ["ada", "op"])
+        self.assertEqual(data["choices"]["nodes"], ["1998", "1999"])
+        data = await (await self.client.get("/api/actions?result=refused", headers=self.as_user("ada"))).json()
+        self.assertEqual([row["node"] for row in data["items"]], ["1999"])
+        data = await (await self.client.get("/api/actions?node=1998&q=2001", headers=self.as_user("ada"))).json()
+        self.assertEqual([row["at"] for row in data["items"]], [1000.0])
+        data = await (await self.client.get("/api/actions?q=10.0.0.5", headers=self.as_user("ada"))).json()
+        self.assertEqual([row["action"] for row in data["items"]], ["log in"])
+
+    async def test_bad_filters_are_rejected(self):
+        for query in ("hours=soon", "result=maybe", "hours=-1"):
+            response = await self.client.get(f"/api/actions?{query}", headers=self.as_user("ada"))
+            self.assertEqual(response.status, 400, query)
+
+    async def test_csv_has_the_filtered_rows_and_defuses_formulas(self):
+        self.fill()
+        response = await self.client.get("/api/actions.csv?user=op&hours=1", headers=self.as_user("ada"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.content_type, "text/csv")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        rows = list(csv.reader(io.StringIO(await response.text())))
+        self.assertEqual(rows[0], ["time", "user", "action", "result", "node", "target", "detail", "from"])
+        self.assertEqual([row[2] for row in rows[1:]], ["speak", "connect", "connect"])
+        self.assertEqual(rows[1][6], "'=HYPERLINK(\"http://x\")")
+        self.assertEqual(rows[2][3], "refused")
+
+    async def test_non_admins_never_read_the_log(self):
+        self.fill()
+        for name in ("op", "vic", None):
+            for path in ("/api/actions", "/api/actions.csv"):
+                response = await self.client.get(path, headers=self.as_user(name))
+                self.assertIn(response.status, (401, 403), (name, path))
+                self.assertNotIn("10.0.0.5", await response.text())
 
 
 if __name__ == "__main__":

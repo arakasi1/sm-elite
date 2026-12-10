@@ -398,8 +398,30 @@
       <div id="db-table" class="db-table"></div>
     </section>
     <section data-syspanel="actions" hidden>
+      <!-- Fork feature (action log): time range, filters, server-side search and CSV. -->
+      <div class="file-bar actions-bar">
+        <select id="actions-range" aria-label="Time range">
+          <option value="1">Past hour</option>
+          <option value="3">Past 3 hours</option>
+          <option value="12">Past 12 hours</option>
+          <option value="24" selected>Past 24 hours</option>
+          <option value="48">Past 48 hours</option>
+          <option value="168">Past 7 days</option>
+          <option value="">Everything kept</option>
+        </select>
+        <select id="actions-user" aria-label="User"><option value="">Any user</option></select>
+        <select id="actions-action" aria-label="Action"><option value="">Any action</option></select>
+        <select id="actions-node" aria-label="Node"><option value="">Any node</option></select>
+        <select id="actions-result" aria-label="Result">
+          <option value="">Any result</option>
+          <option value="done">Done</option>
+          <option value="refused">Refused</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
       <div class="file-bar">
-        <input id="actions-filter" type="search" placeholder="Filter by user, action, node, or detail" aria-label="Filter the action log">
+        <input id="actions-filter" type="search" placeholder="Search user, action, node, detail, or address" aria-label="Search the action log">
+        <button type="button" id="actions-csv" class="ghost">Download CSV</button>
       </div>
       <p id="actions-count" class="hint"></p>
       <div id="actions-table" class="db-table"></div>

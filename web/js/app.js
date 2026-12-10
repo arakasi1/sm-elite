@@ -2539,36 +2539,70 @@ function renderDatabase() {
 
 const actions_state = { items: [], more: false, keepDays: 0 };
 const ACTIONS_PAGE = 200;
+// Fork feature (action log): the range, filters, search and CSV are worked out on the server.
+const ACTIONS_FILTERS = { user: "actions-user", action: "actions-action", node: "actions-node", result: "actions-result" };
+
+// The range, dropdowns and search as a query string, shared by the table and the CSV download.
+function actionsQuery() {
+  const params = new URLSearchParams();
+  if ($("actions-range").value) params.set("hours", $("actions-range").value);
+  for (const [key, id] of Object.entries(ACTIONS_FILTERS)) {
+    if ($(id).value) params.set(key, $(id).value);
+  }
+  const words = $("actions-filter").value.trim();
+  if (words) params.set("q", words);
+  return params;
+}
 
 async function loadActions(older = false) {
   const last = older && actions_state.items.length ? actions_state.items[actions_state.items.length - 1] : null;
+  // Fork feature (action log): the page's filters, then the paging cursor.
+  const params = actionsQuery();
+  params.set("limit", ACTIONS_PAGE);
   // The exact time and id of the last row, so rows at the same moment are neither repeated nor skipped.
-  const cursor = last ? `&before=${last.at}&before_id=${last.id}` : "";
+  if (last) {
+    params.set("before", last.at);
+    params.set("before_id", last.id);
+  }
   $("actions-count").textContent = "Loading…";
   try {
-    const data = await api(`/api/actions?limit=${ACTIONS_PAGE}${cursor}`);
+    const data = await api(`/api/actions?${params}`);
     actions_state.items = older ? actions_state.items.concat(data.items) : data.items;
     actions_state.more = data.items.length === ACTIONS_PAGE;
     actions_state.keepDays = data.keep_days;
+    // Fork feature (action log): the range's longest choice, and the filter lists for this range.
+    $("actions-range").querySelector('option[value=""]').textContent = `Past ${data.keep_days} days`;
+    if (!older) fillActionChoices(data.choices);
     renderActions();
   } catch (error) {
     $("actions-count").textContent = error.message;
   }
 }
 
+// Fork feature (action log): the users, actions and nodes seen in the range.
+function fillActionChoices(choices) {
+  const lists = { user: choices.users, action: choices.actions, node: choices.nodes };
+  for (const [key, values] of Object.entries(lists)) {
+    const select = $(ACTIONS_FILTERS[key]);
+    const current = select.value;
+    const any = select.options[0];
+    // Keep the chosen value listed even when the range no longer has it.
+    const names = current && !values.includes(current) ? [current, ...values] : values;
+    select.replaceChildren(any, ...names.map((name) => new Option(name, name)));
+    select.value = current;
+  }
+}
+
 function renderActions() {
-  const words = $("actions-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = actions_state.items.filter((row) => {
-    const hay = `${row.user} ${row.action} ${row.node} ${row.target} ${row.detail} ${row.peer}`.toLowerCase();
-    return words.every((word) => hay.includes(word));
-  });
-  const shown = `${rows.length} of ${actions_state.items.length} loaded entries.`;
-  $("actions-count").textContent = `${shown} Entries are kept for ${actions_state.keepDays} days.`;
+  // Fork feature (action log): the server filtered these already.
+  const rows = actions_state.items;
+  const more = actions_state.more ? " Load older for more." : "";
+  $("actions-count").textContent = `${rows.length} ${rows.length === 1 ? "entry" : "entries"}.${more} Entries are kept for ${actions_state.keepDays} days.`;
   $("actions-older").hidden = !actions_state.more;
   const table = document.createElement("table");
   table.className = "heard";
   const head = table.createTHead().insertRow();
-  for (const label of ["When", "User", "Action", "Node", "Target", "Detail", "From"]) {
+  for (const label of ["When", "User", "Action", "Result", "Node", "Target", "Detail", "From"]) {
     head.append(Object.assign(document.createElement("th"), { textContent: label }));
   }
   const body = table.createTBody();
@@ -2577,12 +2611,37 @@ function renderActions() {
     line.insertCell().textContent = whenLabel(row.at);
     line.insertCell().textContent = row.user || "—";
     line.insertCell().textContent = row.action;
+    // Fork feature (action log): each entry's result.
+    const result = line.insertCell();
+    result.textContent = row.result;
+    result.className = `result-${row.result}`;
     line.insertCell().textContent = row.node;
     line.insertCell().textContent = row.target;
     line.insertCell().textContent = row.detail;
     line.insertCell().textContent = row.peer;
   }
   $("actions-table").replaceChildren(table);
+}
+
+// Fork feature (action log): the matching entries as CSV.
+async function downloadActions() {
+  try {
+    const response = await fetch(`${BASE}/api/actions.csv?${actionsQuery()}`, { credentials: "same-origin" });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `request failed (${response.status})`);
+    }
+    const match = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = match ? match[1] : "sm-elite-action-log.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch (error) {
+    $("actions-count").textContent = error.message;
+  }
 }
 
 function systemTab(name) {
@@ -2613,7 +2672,16 @@ function wireSystem() {
     else if (system_state.tab === "actions") loadActions();
     else loadSystem();
   });
-  $("actions-filter").addEventListener("input", renderActions);
+  // Fork feature (action log): searching and filtering reload from the server.
+  let searchTimer = null;
+  $("actions-filter").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadActions(), 300);
+  });
+  for (const id of ["actions-range", ...Object.values(ACTIONS_FILTERS)]) {
+    $(id).addEventListener("change", () => loadActions());
+  }
+  $("actions-csv").addEventListener("click", downloadActions);
   $("actions-older").addEventListener("click", () => loadActions(true));
   for (const button of document.querySelectorAll("#system-dialog [data-systab]")) {
     button.addEventListener("click", () => systemTab(button.dataset.systab));

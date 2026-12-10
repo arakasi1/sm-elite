@@ -28,3 +28,11 @@ A second demo config, `config/hub-demo/smelite.ini`, simulates a linked network 
 
 - **Turn it on:** `python3 -m smelite --config config/hub-demo/smelite.ini` (add `--port` to run it beside the stock demo). Details in [Development](development.md#the-hub-demo).
 - **Settings:** none. The stock demo (`config/smelite.ini`, nodes 1998 and 1999) is unchanged and stays the default.
+
+## Audit log: results, logins, filters and CSV (general fix)
+
+The action log (**System**, then **Action log**, admins only) records a result for every entry: done, refused, or failed. Logins are recorded whether they succeed or fail, with the address and the username (a name that matches no account is left out, since it is often a password typed into the wrong box). When a logged-in user's request to change something is turned away (wrong role, a node outside their limit, bad input) or Asterisk or the server fails to carry it out, the log gets a refused or failed entry under the same action name a success would have, with the reason. The page picks a time range, filters by user, action, node, and result, searches every field, and downloads the matching entries as CSV.
+
+**Turn it on:** nothing to set. This is a general fix (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"): it upgrades the existing admin-only action log on every site; the rest of the page is unchanged. Refusals from visitors who are not logged in are not recorded.
+
+**Settings:** `action_days` in `[history]` (default 90) sets how long entries are kept, as before. See [Action log](action-log.md).

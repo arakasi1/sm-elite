@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import logging
 import os
@@ -17,6 +19,7 @@ from urllib.parse import urlparse
 from aiohttp import BodyPartReader, WSCloseCode, WSMsgType, web
 
 from . import __version__, backup, themes
+from .actions import DONE, FAILED, REFUSED, RESULTS
 from .admin import ASTERISK_ACTIONS, POWER_ACTIONS, AdminError
 from .ami import AmiError
 from .astdb import search_directory
@@ -69,6 +72,8 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_post("/api/site/theme", site_theme_set)
     app.router.add_post("/api/site/disconnect-first", site_disconnect_first_set)
     app.router.add_get("/api/actions", actions_list)
+    # Fork feature (action log): CSV download.
+    app.router.add_get("/api/actions.csv", actions_csv)
     app.router.add_get("/api/favorites", favorites_get)
     app.router.add_post("/api/favorites", favorites_add)
     app.router.add_delete("/api/favorites", favorites_delete)
@@ -232,14 +237,80 @@ async def guard(request: web.Request, handler):
         open_paths = {"/api/bootstrap", "/api/health", "/api/login", "/api/setup"}
         if request.path not in open_paths and request["user"] is None:
             return web.json_response({"error": "login required"}, status=401)
+    # Fork feature (action log): errors become responses here so a refused or failed write can be logged.
     try:
-        return await handler(request)
+        response = await handler(request)
     except CommandError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        response = web.json_response({"error": str(exc)}, status=400)
     except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        response = web.json_response({"error": str(exc)}, status=400)
     except AmiError as exc:
-        return web.json_response({"error": f"Asterisk did not accept the request: {exc}"}, status=502)
+        response = web.json_response({"error": f"Asterisk did not accept the request: {exc}"}, status=502)
+    except web.HTTPException as exc:
+        await _audit_unfinished(request, exc.status, exc)
+        raise
+    except Exception:
+        await _audit_unfinished(request, 500, None)
+        raise
+    await _audit_unfinished(request, response.status, response)
+    return response
+
+
+async def _audit_unfinished(request: web.Request, status: int, reply: web.StreamResponse | None) -> None:
+    """Fork feature (action log): log a refused (4xx) or failed (5xx) write the handler did not log itself.
+
+    Visitors who are not logged in are left out, so anyone on the internet
+    cannot fill the log or have their address kept by poking at the API.
+    A problem here is logged and never changes the response.
+    """
+    if status < 400 or request.method not in {"POST", "PUT", "DELETE", "PATCH"}:
+        return
+    try:
+        await _record_unfinished(request, status, reply)
+    except Exception:
+        log.exception("action log: could not record a %s on %s", status, request.path)
+
+
+async def _record_unfinished(request: web.Request, status: int, reply: web.StreamResponse | None) -> None:
+    """Log the refusal or failure under the name the handler logs a success by (``AUDIT_LABELS``)."""
+    if request.get("user") is None or request.get("logged_unfinished"):
+        return
+    match = request.match_info
+    if match.http_exception is not None or match.handler in UNAUDITED:
+        return
+    body: dict = {}
+    if request.content_type == "application/json":
+        try:
+            loaded = await request.json()
+        except Exception:
+            loaded = None
+        body = loaded if isinstance(loaded, dict) else {}
+    label = AUDIT_LABELS.get(match.handler) or getattr(match.handler, "__name__", "request").replace("_", " ")
+    if callable(label):
+        label = label(body)
+    target = body.get("target") or match.get("name") or (f"#{match['id']}" if "id" in match else "")
+    _log(
+        request, label,
+        node=str(body.get("node") or ""),
+        target=str(target),
+        detail=_error_text(reply) or ("server error" if reply is None else f"HTTP {status}"),
+        result=FAILED if status >= 500 else REFUSED,
+    )
+
+
+def _error_text(reply: web.StreamResponse | None) -> str:
+    """The error message in a JSON error reply, or its plain text."""
+    try:
+        text = reply.text if reply is not None else None
+    except (UnicodeDecodeError, AttributeError):
+        return ""
+    if not text:
+        return ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    return str(data.get("error") or "") if isinstance(data, dict) else text
 
 
 async def icon(request: web.Request) -> web.StreamResponse:
@@ -483,7 +554,9 @@ async def login(request: web.Request) -> web.Response:
     if user is None:
         # An unknown name may be a password typed into the wrong box, so it is not kept.
         known = engine.auth.get_user(name) is not None
-        _log(request, "login failed", user=name if known else "", detail="" if known else "unknown username")
+        # Fork feature (action log): a failed login is logged as failed.
+        _log(request, "login failed", user=name if known else "", detail="" if known else "unknown username",
+             result=FAILED)
         return web.json_response({"error": "login failed"}, status=401)
     _release_attempt(engine, peer, now)
     _log(request, "log in", user=user.name)
@@ -503,10 +576,17 @@ async def logout(request: web.Request) -> web.Response:
     return response
 
 
-def _log(request: web.Request, action: str, *, user: str | None = None, **fields: str) -> None:
+def _log(request: web.Request, action: str, *, user: str | None = None, result: str = DONE, **fields: str) -> None:
+    """Record an action from a handler. Pass ``result=REFUSED`` or ``FAILED`` when it did not happen.
+
+    Fork feature (action log): the result. Handlers that return or raise an error without calling this get a refused
+    or failed row from ``guard`` instead.
+    """
     if user is None:
         user = request["user"].name if request["user"] is not None else ""
-    request.app["engine"].record(user, action, peer=request.remote or "", **fields)
+    if result != DONE:
+        request["logged_unfinished"] = True
+    request.app["engine"].record(user, action, peer=request.remote or "", result=result, **fields)
 
 
 def _require(request: web.Request, role: str):
@@ -516,20 +596,85 @@ def _require(request: web.Request, role: str):
     return user
 
 
+# Fork feature (action log): filters, choices for the page's lists, and CSV.
+
+def _hours_since(request: web.Request) -> float | None:
+    """The time ``hours`` in the query string reaches back to, or None when it is not given."""
+    query = request.query
+    if not query.get("hours"):
+        return None
+    try:
+        hours = float(query["hours"])
+    except ValueError as exc:
+        raise ValueError("hours must be a number") from exc
+    if not 0 < hours < 1e6:
+        raise ValueError("hours must be above zero")
+    return time.time() - hours * 3600
+
+
+def _action_filters(request: web.Request) -> dict:
+    """The action log filters in the query string: hours back, user, action, node, result, and search words."""
+    query = request.query
+    filters: dict = {"query": query.get("q", "")[:200]}
+    if query.get("hours"):
+        filters["since"] = _hours_since(request)
+    for key in ("user", "action", "node", "result"):
+        if key in query:
+            filters[key] = query[key]
+    if filters.get("result") not in (None, *RESULTS):
+        raise ValueError(f"result must be one of {', '.join(RESULTS)}")
+    return filters
+
+
 async def actions_list(request: web.Request) -> web.Response:
     if _require(request, "admin") is None:
         return web.json_response({"error": "admin required"}, status=401)
     engine: Engine = request.app["engine"]
     if engine.actions is None:
-        return web.json_response({"items": [], "keep_days": 0})
+        return web.json_response({"items": [], "keep_days": 0, "choices": {"users": [], "actions": [], "nodes": []}})
+    # Fork feature (action log): filters, and the choices for the page's lists.
     try:
         limit = int(request.query.get("limit", "200"))
         before = float(request.query["before"]) if request.query.get("before") else None
         before_id = int(request.query["before_id"]) if request.query.get("before_id") else None
     except ValueError as exc:
         raise ValueError("limit, before and before_id must be numbers") from exc
-    items = engine.actions.recent(limit, before, before_id)
-    return web.json_response({"items": items, "keep_days": engine.actions.keep_days})
+    filters = _action_filters(request)
+    items = engine.actions.recent(limit, before, before_id, **filters)
+    return web.json_response({
+        "items": items,
+        "keep_days": engine.actions.keep_days,
+        "choices": engine.actions.choices(filters.get("since")),
+    })
+
+
+CSV_COLUMNS = ("time", "user", "action", "result", "node", "target", "detail", "from")
+
+
+def _csv_cell(value: str) -> str:
+    """Text a spreadsheet will show as typed rather than run as a formula."""
+    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
+async def actions_csv(request: web.Request) -> web.Response:
+    """The action log entries matching the page's filters, as CSV (admins only)."""
+    if _require(request, "admin") is None:
+        return web.json_response({"error": "admin required"}, status=401)
+    engine: Engine = request.app["engine"]
+    filters = _action_filters(request)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(CSV_COLUMNS)
+    for row in engine.actions.export(**filters) if engine.actions is not None else []:
+        when = datetime.fromtimestamp(row["at"]).astimezone().isoformat(timespec="seconds")
+        fields = (row["user"], row["action"], row["result"], row["node"], row["target"], row["detail"], row["peer"])
+        writer.writerow([when, *(_csv_cell(value) for value in fields)])
+    name = f"sm-elite-action-log-{time.strftime('%Y%m%d-%H%M')}.csv"
+    return web.Response(
+        text=out.getvalue(),
+        content_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
 
 
 async def users_list(request: web.Request) -> web.Response:
@@ -770,8 +915,8 @@ async def access_post(request: web.Request) -> web.Response:
         raise ValueError("a node cannot be listed against itself")
     comment = str(body.get("comment") or "")
     await engine.access_change(local, which, remote, comment, add)
-    list_name = "deny list" if which.startswith("deny") else "allow list"
-    _log(request, f"{list_name} {'add' if add else 'remove'}", node=local, target=remote, detail=comment if add else "")
+    # Fork feature (action log): the same name a refusal is logged by.
+    _log(request, _access_label(body), node=local, target=remote, detail=comment if add else "")
     detail = ""
     if add and which.startswith("deny") and body.get("disconnect"):
         linked = {str(conn.get("node")) for conn in (engine.hub.snapshots.get(local) or {}).get("conns", [])}
@@ -1325,7 +1470,8 @@ async def schedule_update(request: web.Request) -> web.Response:
     body = await _json(request)
     enabled = bool(body.get("enabled"))
     engine.schedule.set_enabled(job.id, enabled)
-    _log(request, "resume schedule" if enabled else "pause schedule", node=job.node, target=f"#{job.id}",
+    # Fork feature (action log): the same name a refusal is logged by.
+    _log(request, _pause_label(body), node=job.node, target=f"#{job.id}",
          detail=f"{job.as_dict()['days_label']} {job.at}")
     return web.json_response({"job": engine.schedule.get(job.id).as_dict()})
 
@@ -1385,9 +1531,14 @@ async def command(request: web.Request) -> web.Response:
             _log(request, "disconnect all", node=local, detail=f"before {action.replace('_', ' ')} {target}")
             await asyncio.sleep(0.5)
     detail = await engine.run_command(built, local)
-    label = "command" if action == "custom" else action.replace("_", " ")
+    # Fork feature (action log): the same name a refusal is logged by, and a rejected command logged as failed.
+    label = _command_label(body)
     extra = "permanent" if body.get("permanent") and action in {"connect", "monitor", "local_monitor"} else ""
-    _log(request, label, node=local, target=target or "", detail=" · ".join(filter(None, [extra, built])))
+    # Asterisk answers a command it rejects with an "Error: " line, not an AMI error.
+    first = detail.strip().splitlines()[0] if detail.strip() else ""
+    rejected = first.startswith("Error: ")
+    _log(request, label, node=local, target=target or "", detail=" · ".join(filter(None, [extra, built, rejected and first])),
+         result=FAILED if rejected else DONE)
     return web.json_response({"ok": True, "command": built, "detail": detail[:4000]})
 
 
@@ -1432,3 +1583,56 @@ async def _json(request: web.Request) -> dict:
     if not isinstance(body, dict):
         raise ValueError("request body must be an object")
     return body
+
+
+# Fork feature (action log): the names handlers log their actions by, shared with AUDIT_LABELS.
+
+def _access_label(body: dict) -> str:
+    list_name = "deny list" if str(body.get("list") or "").startswith("deny") else "allow list"
+    return f"{list_name} {'add' if str(body.get('action') or 'add') == 'add' else 'remove'}"
+
+
+def _command_label(body: dict) -> str:
+    action = str(body.get("action") or "").strip().lower()
+    return "command" if action == "custom" else action.replace("_", " ") or "command"
+
+
+def _pause_label(body: dict) -> str:
+    return "resume schedule" if body.get("enabled") else "pause schedule"
+
+
+# What a refused or failed write is called in the action log: the same name
+# the handler logs when it succeeds, so the action filter finds both. Routes
+# not listed fall back to their handler's name.
+AUDIT_LABELS = {
+    users_create: "add user",
+    users_update: "edit user",
+    users_delete: "remove user",
+    account_password: "change password",
+    site_theme_set: "set site theme",
+    site_disconnect_first_set: "set disconnect first default",
+    favorites_add: "add favorite",
+    favorites_delete: "remove favorite",
+    access_post: _access_label,
+    admin_file_save: "save file",
+    admin_restore: "restore file",
+    admin_action: lambda body: ADMIN_ACTION_LABELS.get(str(body.get("action") or ""), "admin action"),
+    settings_backup: "download settings backup",
+    settings_restore: "restore settings backup",
+    sounds_speak: "speak",
+    sounds_play: "play sound",
+    sounds_save: "save sound",
+    sounds_upload: "upload sound",
+    sounds_delete: "delete sound",
+    dvswitch_mode: "dvswitch mode",
+    dvswitch_tune: "dvswitch tune",
+    dvswitch_restart: "dvswitch restart",
+    schedule_add: "add schedule",
+    schedule_edit: "edit schedule",
+    schedule_update: _pause_label,
+    schedule_delete: "remove schedule",
+    schedule_run: "run schedule",
+    command: _command_label,
+}
+# Logins log themselves; the rest are not actions.
+UNAUDITED = {login, logout, setup, favorites_watch, settings_inspect}
