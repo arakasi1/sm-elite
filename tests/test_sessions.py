@@ -28,7 +28,7 @@ from smelite.totals import KEPT_ON_REBUILD, DailyTotals, TotalsStore
 REPO = Path(__file__).resolve().parents[1]
 HUB_DEMO = REPO / "config" / "hub-demo" / "smelite.ini"
 
-HUB, EVENT, WEBB, VALLEY = "1993", "1994", "1990", "1996"
+HUB, EVENT, RIDGE, VALLEY = "1993", "1994", "1990", "1996"
 OUTSIDE, APP = "1981", "N0APP"
 NOW = 1_800_000_000.0
 
@@ -55,7 +55,7 @@ def snap(node, *conns, online=True):
 
 
 class TrackerCase(unittest.TestCase):
-    watched = [HUB, EVENT, WEBB, VALLEY]
+    watched = [HUB, EVENT, RIDGE, VALLEY]
     hubs = [HUB, EVENT]
     partners = {VALLEY}
 
@@ -195,10 +195,10 @@ class SessionTrackerTests(TrackerCase):
 
     def test_a_link_between_two_watched_nodes_is_one_session_on_the_hub(self):
         tracker = self.tracker()
-        tracker.observe(snap(WEBB, conn(HUB, "00:05:00", direction="OUT")), 1000.0)
-        tracker.observe(snap(HUB, conn(WEBB, "00:05:00")), 1000.5)
+        tracker.observe(snap(RIDGE, conn(HUB, "00:05:00", direction="OUT")), 1000.0)
+        tracker.observe(snap(HUB, conn(RIDGE, "00:05:00")), 1000.5)
         [row] = self.rows()
-        self.assertEqual((row["node"], row["remote"], row["class"]), (HUB, WEBB, CLUB))
+        self.assertEqual((row["node"], row["remote"], row["class"]), (HUB, RIDGE, CLUB))
 
     def test_without_roles_a_watched_link_goes_on_the_first_node_in_order(self):
         tracker = SessionTracker(self.store, ["1999", "1998"], [], set())
@@ -497,13 +497,13 @@ class SessionsApiTests(AioHTTPTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = SessionStore(Path(self.tmp.name) / "sessions.db")
         self.isp = FakeIsp(self.ISPS)
-        tracker = SessionTracker(self.store, [HUB, EVENT, WEBB], [HUB, EVENT], set(), isp=self.isp)
+        tracker = SessionTracker(self.store, [HUB, EVENT, RIDGE], [HUB, EVENT], set(), isp=self.isp)
         tracker.members = {"1982"}
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:10:00", ip="198.51.100.30"), conn("1982", "00:05:00", ip="198.51.100.31")), NOW - 7200)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:11:40", ip="198.51.100.30")), NOW - 7100)
         tracker.observe(snap(EVENT, conn("1983", "00:00:30", ip="198.51.100.32")), NOW - 60)
         self.engine = SimpleNamespace(
-            settings=Settings(sessions_enabled=True, nodes=[NodeConfig(node=HUB, host="x", port=0, user="u", password="p", extras=[EVENT]), NodeConfig(node=WEBB, host="y", port=0, user="u", password="p")]),
+            settings=Settings(sessions_enabled=True, nodes=[NodeConfig(node=HUB, host="x", port=0, user="u", password="p", extras=[EVENT]), NodeConfig(node=RIDGE, host="y", port=0, user="u", password="p")]),
             sessions=tracker,
             session_store=self.store,
         )

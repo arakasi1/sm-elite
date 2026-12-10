@@ -10,16 +10,17 @@ from smelite.network import NetworkTracker
 
 HUB_DEMO = Path(__file__).resolve().parents[1] / "config" / "hub-demo" / "smelite.ini"
 
-HUB, EVENT_1, EVENT_2 = "603210", "603214", "603215"
-WEBB, UTAH, PARTNER = "603211", "603212", "57278"
+HUB, EVENT_1, EVENT_2 = "1993", "1994", "1995"
+# The partner sorts before the others, so config order differs from numeric order.
+RIDGE, MESA, PARTNER = "1990", "1991", "1989"
 OUTSIDE = "1981"
 
 ROLES = {
     HUB: NodeInfo(label="Hub", role="hub"),
     EVENT_1: NodeInfo(label="Event 1", role="hub"),
     EVENT_2: NodeInfo(label="Event 2", role="hub"),
-    WEBB: NodeInfo(label="Webb Hill", role="repeater"),
-    UTAH: NodeInfo(label="Utah Hill", role="repeater"),
+    RIDGE: NodeInfo(label="Ridge Hill", role="repeater"),
+    MESA: NodeInfo(label="Mesa Peak", role="repeater"),
     PARTNER: NodeInfo(label="Partner", role="repeater", operator="PTR", exclusive=False),
 }
 
@@ -43,49 +44,49 @@ class HubMembershipTests(unittest.TestCase):
         return changed
 
     def test_repeater_linked_to_the_hub_is_in_the_hub(self):
-        self.feed(snap(HUB, WEBB, OUTSIDE), snap(WEBB, HUB))
-        self.assertEqual(self.tracker.hubs_of(WEBB), [HUB])
-        self.assertEqual(self.tracker.repeaters_in(HUB), [WEBB])
+        self.feed(snap(HUB, RIDGE, OUTSIDE), snap(RIDGE, HUB))
+        self.assertEqual(self.tracker.hubs_of(RIDGE), [HUB])
+        self.assertEqual(self.tracker.repeaters_in(HUB), [RIDGE])
 
     def test_moved_to_event_1_it_is_in_event_1(self):
-        self.feed(snap(HUB, WEBB), snap(EVENT_1), snap(WEBB, HUB), now=100.0)
-        self.assertTrue(self.feed(snap(HUB), snap(EVENT_1, WEBB), snap(WEBB, EVENT_1), now=101.0))
-        self.assertEqual(self.tracker.hubs_of(WEBB), [EVENT_1])
+        self.feed(snap(HUB, RIDGE), snap(EVENT_1), snap(RIDGE, HUB), now=100.0)
+        self.assertTrue(self.feed(snap(HUB), snap(EVENT_1, RIDGE), snap(RIDGE, EVENT_1), now=101.0))
+        self.assertEqual(self.tracker.hubs_of(RIDGE), [EVENT_1])
         self.assertEqual(self.tracker.repeaters_in(HUB), [])
-        self.assertEqual(self.tracker.repeaters_in(EVENT_1), [WEBB])
+        self.assertEqual(self.tracker.repeaters_in(EVENT_1), [RIDGE])
 
     def test_with_no_hub_link_it_is_in_no_hub(self):
         # A link to an outside node is not a hub.
-        self.feed(snap(HUB, OUTSIDE), snap(WEBB, OUTSIDE))
-        self.assertEqual(self.tracker.hubs_of(WEBB), [])
+        self.feed(snap(HUB, OUTSIDE), snap(RIDGE, OUTSIDE))
+        self.assertEqual(self.tracker.hubs_of(RIDGE), [])
 
     def test_links_to_two_hubs_are_both_reported_in_config_order(self):
-        self.feed(snap(UTAH, EVENT_1, HUB))
-        self.assertEqual(self.tracker.hubs_of(UTAH), [HUB, EVENT_1])
-        self.assertTrue(self.tracker.payload()["repeaters"][UTAH]["exclusive"])
+        self.feed(snap(MESA, EVENT_1, HUB))
+        self.assertEqual(self.tracker.hubs_of(MESA), [HUB, EVENT_1])
+        self.assertTrue(self.tracker.payload()["repeaters"][MESA]["exclusive"])
 
     def test_a_link_still_connecting_does_not_count(self):
-        self.feed(snap(WEBB, HUB, state="CONNECTING"))
-        self.assertEqual(self.tracker.hubs_of(WEBB), [])
+        self.feed(snap(RIDGE, HUB, state="CONNECTING"))
+        self.assertEqual(self.tracker.hubs_of(RIDGE), [])
 
     def test_a_repeater_that_cannot_be_read_is_placed_by_the_hubs(self):
-        self.feed(snap(HUB, WEBB), snap(EVENT_1), snap(EVENT_2), snap(WEBB, online=False))
-        self.assertEqual(self.tracker.hubs_of(WEBB), [HUB])
+        self.feed(snap(HUB, RIDGE), snap(EVENT_1), snap(EVENT_2), snap(RIDGE, online=False))
+        self.assertEqual(self.tracker.hubs_of(RIDGE), [HUB])
 
     def test_nothing_known_is_unknown_not_empty(self):
-        self.assertIsNone(self.tracker.hubs_of(WEBB))
-        self.feed(snap(WEBB, online=False), snap(HUB, online=False))
-        self.assertIsNone(self.tracker.hubs_of(WEBB))
+        self.assertIsNone(self.tracker.hubs_of(RIDGE))
+        self.feed(snap(RIDGE, online=False), snap(HUB, online=False))
+        self.assertIsNone(self.tracker.hubs_of(RIDGE))
 
     def test_stale_snapshots_are_ignored(self):
-        self.feed(snap(WEBB, HUB), now=100.0)
-        self.feed(snap(UTAH), now=200.0)
-        self.assertIsNone(self.tracker.hubs_of(WEBB))
+        self.feed(snap(RIDGE, HUB), now=100.0)
+        self.feed(snap(MESA), now=200.0)
+        self.assertIsNone(self.tracker.hubs_of(RIDGE))
 
     def test_observe_reports_changes_only(self):
-        self.assertTrue(self.feed(snap(WEBB, HUB), now=100.0))
-        self.assertFalse(self.feed(snap(WEBB, HUB), now=101.0))
-        self.assertTrue(self.feed(snap(WEBB), now=102.0))
+        self.assertTrue(self.feed(snap(RIDGE, HUB), now=100.0))
+        self.assertFalse(self.feed(snap(RIDGE, HUB), now=101.0))
+        self.assertTrue(self.feed(snap(RIDGE), now=102.0))
 
     def test_partner_in_several_hubs_on_purpose(self):
         self.feed(snap(PARTNER, HUB, EVENT_2, OUTSIDE))
@@ -93,16 +94,16 @@ class HubMembershipTests(unittest.TestCase):
         self.assertFalse(self.tracker.payload()["repeaters"][PARTNER]["exclusive"])
 
     def test_payload_lists_every_repeater_in_config_order(self):
-        self.feed(snap(HUB, WEBB), snap(WEBB, HUB), snap(UTAH))
+        self.feed(snap(HUB, RIDGE), snap(RIDGE, HUB), snap(MESA))
         self.assertEqual(self.tracker.payload(), {
             "hubs": [HUB, EVENT_1, EVENT_2],
             "repeaters": {
-                WEBB: {"hubs": [HUB], "exclusive": True},
-                UTAH: {"hubs": [], "exclusive": True},
+                RIDGE: {"hubs": [HUB], "exclusive": True},
+                MESA: {"hubs": [], "exclusive": True},
                 PARTNER: {"hubs": None, "exclusive": False},
             },
         })
-        self.assertEqual(list(self.tracker.payload()["repeaters"]), [WEBB, UTAH, PARTNER])
+        self.assertEqual(list(self.tracker.payload()["repeaters"]), [RIDGE, MESA, PARTNER])
 
     def test_without_roles_it_tracks_nothing(self):
         tracker = NetworkTracker({"1998": NodeInfo(label="Demo repeater"), "1999": NodeInfo()})

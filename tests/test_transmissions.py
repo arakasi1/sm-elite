@@ -5,9 +5,9 @@ import unittest
 from smelite.history import Keyup
 from smelite.network import transmissions
 
-HUB, EVENT_1 = "603210", "603214"
-WEBB, UTAH, TOQ = "603211", "603212", "603213"
-WATCHED = [HUB, EVENT_1, WEBB, UTAH, TOQ]
+HUB, EVENT_1 = "1993", "1994"
+RIDGE, MESA, CANYON = "1990", "1991", "1992"
+WATCHED = [HUB, EVENT_1, RIDGE, MESA, CANYON]
 HUBS = [HUB, EVENT_1]
 OUTSIDE = "1981"
 
@@ -31,27 +31,27 @@ def merge(rows, watched=WATCHED, hubs=HUBS, **kwargs):
 class TransmissionTests(unittest.TestCase):
     def test_rf_key_up_heard_across_the_hub_is_one_transmission_at_its_origin(self):
         rows = Rows()
-        origin = rows.add(WEBB, "local", 100.2, 104.2, desc="Local radio")
-        rows.add(HUB, WEBB, 100.0, 104.1)
-        rows.add(UTAH, HUB, 100.1, 104.3)
-        rows.add(TOQ, HUB, 100.1, 104.2)
+        origin = rows.add(RIDGE, "local", 100.2, 104.2, desc="Local radio")
+        rows.add(HUB, RIDGE, 100.0, 104.1)
+        rows.add(MESA, HUB, 100.1, 104.3)
+        rows.add(CANYON, HUB, 100.1, 104.2)
         [one] = merge(rows)
         self.assertEqual(one["id"], origin)
-        self.assertEqual((one["node"], one["source"], one["kind"]), (WEBB, "local", "local"))
+        self.assertEqual((one["node"], one["source"], one["kind"]), (RIDGE, "local", "local"))
         self.assertEqual(one["hubs"], [HUB])
-        self.assertEqual(one["heard_on"], [WEBB, HUB, UTAH, TOQ])
+        self.assertEqual(one["heard_on"], [RIDGE, HUB, MESA, CANYON])
         self.assertEqual((one["started"], one["seconds"]), (100.2, 4.0))
 
     def test_outside_talker_on_the_hub_is_one_transmission_with_its_callsign(self):
         rows = Rows()
         rows.add(HUB, OUTSIDE, 200.0, 205.0, desc="W7TKG Home station Elsewhere")
-        rows.add(WEBB, HUB, 200.0, 205.1)
-        rows.add(UTAH, HUB, 200.1, 205.0)
+        rows.add(RIDGE, HUB, 200.0, 205.1)
+        rows.add(MESA, HUB, 200.1, 205.0)
         [one] = merge(rows)
         self.assertEqual((one["node"], one["source"], one["kind"]), (HUB, OUTSIDE, "link"))
         self.assertEqual(one["desc"], "W7TKG Home station Elsewhere")
         self.assertEqual(one["hubs"], [HUB])
-        self.assertEqual(one["heard_on"], [HUB, WEBB, UTAH])
+        self.assertEqual(one["heard_on"], [HUB, RIDGE, MESA])
         self.assertEqual(one["seconds"], 5.0)
 
     def test_a_talker_on_a_hub_counts_for_that_hub_only_when_another_hub_is_linked_to_it(self):
@@ -64,24 +64,24 @@ class TransmissionTests(unittest.TestCase):
 
     def test_a_one_second_rf_key_up_is_a_kerchunk_and_a_two_second_one_is_not(self):
         rows = Rows()
-        rows.add(WEBB, "local", 300.0, 301.0)
-        rows.add(UTAH, "local", 310.0, 312.0)
-        rows.add(TOQ, "local", 320.0)  # still keyed: its length isn't known yet
+        rows.add(RIDGE, "local", 300.0, 301.0)
+        rows.add(MESA, "local", 310.0, 312.0)
+        rows.add(CANYON, "local", 320.0)  # still keyed: its length isn't known yet
         merged = {item["node"]: item["kerchunk"] for item in merge(rows)}
-        self.assertEqual(merged, {WEBB: True, UTAH: False, TOQ: False})
+        self.assertEqual(merged, {RIDGE: True, MESA: False, CANYON: False})
 
     def test_kerchunk_threshold_is_a_setting(self):
         rows = Rows()
-        rows.add(WEBB, "local", 300.0, 302.0)
+        rows.add(RIDGE, "local", 300.0, 302.0)
         [one] = merge(rows, kerchunk_seconds=2.5)
         self.assertTrue(one["kerchunk"])
 
     def test_with_roles_only_a_repeaters_own_key_ups_are_kerchunks(self):
         rows = Rows()
-        rows.add(WEBB, "local", 300.0, 301.0)
+        rows.add(RIDGE, "local", 300.0, 301.0)
         rows.add(HUB, "local", 310.0, 311.0)
-        merged = {item["node"]: item["kerchunk"] for item in merge(rows, repeaters=[WEBB, UTAH, TOQ])}
-        self.assertEqual(merged, {WEBB: True, HUB: False})
+        merged = {item["node"]: item["kerchunk"] for item in merge(rows, repeaters=[RIDGE, MESA, CANYON])}
+        self.assertEqual(merged, {RIDGE: True, HUB: False})
 
     def test_short_link_key_ups_are_never_kerchunks(self):
         rows = Rows()
@@ -91,65 +91,65 @@ class TransmissionTests(unittest.TestCase):
 
     def test_overlapping_talkers_on_two_repeaters_stay_two_transmissions(self):
         rows = Rows()
-        rows.add(WEBB, "local", 40.0, 44.0)
-        rows.add(UTAH, "local", 43.0, 46.0)
-        rows.add(HUB, WEBB, 40.0, 44.0)
-        rows.add(HUB, UTAH, 43.0, 46.0)
-        # Toquerville hears both through the hub as one long link key-up.
-        rows.add(TOQ, HUB, 40.0, 46.0)
-        rows.add(UTAH, HUB, 40.0, 44.0)
-        rows.add(WEBB, HUB, 43.0, 46.0)
+        rows.add(RIDGE, "local", 40.0, 44.0)
+        rows.add(MESA, "local", 43.0, 46.0)
+        rows.add(HUB, RIDGE, 40.0, 44.0)
+        rows.add(HUB, MESA, 43.0, 46.0)
+        # Canyon Point hears both through the hub as one long link key-up.
+        rows.add(CANYON, HUB, 40.0, 46.0)
+        rows.add(MESA, HUB, 40.0, 44.0)
+        rows.add(RIDGE, HUB, 43.0, 46.0)
         merged = merge(rows)
-        self.assertEqual([(item["node"], item["source"]) for item in merged], [(UTAH, "local"), (WEBB, "local")])
+        self.assertEqual([(item["node"], item["source"]) for item in merged], [(MESA, "local"), (RIDGE, "local")])
         self.assertEqual([item["hubs"] for item in merged], [[HUB], [HUB]])
-        self.assertEqual([item["heard_on"] for item in merged], [[UTAH, HUB, WEBB, TOQ], [WEBB, HUB, UTAH, TOQ]])
+        self.assertEqual([item["heard_on"] for item in merged], [[MESA, HUB, RIDGE, CANYON], [RIDGE, HUB, MESA, CANYON]])
 
     def test_talker_in_another_hub_is_not_heard_on_the_first_hubs_repeaters(self):
         rows = Rows()
-        rows.add(WEBB, "local", 40.0, 44.0)
-        rows.add(HUB, WEBB, 40.0, 44.0)
-        rows.add(UTAH, HUB, 40.0, 44.0)
+        rows.add(RIDGE, "local", 40.0, 44.0)
+        rows.add(HUB, RIDGE, 40.0, 44.0)
+        rows.add(MESA, HUB, 40.0, 44.0)
         rows.add(EVENT_1, "1983", 41.0, 45.0)
         merged = merge(rows)
-        self.assertEqual([item["heard_on"] for item in merged], [[EVENT_1], [WEBB, HUB, UTAH]])
+        self.assertEqual([item["heard_on"] for item in merged], [[EVENT_1], [RIDGE, HUB, MESA]])
         self.assertEqual([item["hubs"] for item in merged], [[EVENT_1], [HUB]])
 
     def test_an_echo_from_another_time_does_not_join(self):
         rows = Rows()
-        rows.add(WEBB, "local", 100.0, 104.0)
-        rows.add(HUB, WEBB, 130.0, 134.0)  # its origin was never seen
+        rows.add(RIDGE, "local", 100.0, 104.0)
+        rows.add(HUB, RIDGE, 130.0, 134.0)  # its origin was never seen
         later, first = merge(rows)
-        self.assertEqual(first["heard_on"], [WEBB])
+        self.assertEqual(first["heard_on"], [RIDGE])
         self.assertEqual(first["hubs"], [])
-        self.assertEqual((later["node"], later["source"], later["heard_on"]), (HUB, WEBB, [HUB]))
+        self.assertEqual((later["node"], later["source"], later["heard_on"]), (HUB, RIDGE, [HUB]))
 
     def test_an_echo_whose_source_has_no_row_then_is_its_own_transmission(self):
         # The repeater can't be read, so the hub's link from it is all there is.
         rows = Rows()
-        echo = rows.add(HUB, WEBB, 100.0, 104.0, desc="Webb Hill")
-        rows.add(UTAH, HUB, 100.1, 104.1)
+        echo = rows.add(HUB, RIDGE, 100.0, 104.0, desc="Ridge Hill")
+        rows.add(MESA, HUB, 100.1, 104.1)
         [one] = merge(rows)
-        self.assertEqual((one["id"], one["node"], one["source"], one["kind"]), (echo, HUB, WEBB, "link"))
-        self.assertEqual(one["heard_on"], [HUB, UTAH])
+        self.assertEqual((one["id"], one["node"], one["source"], one["kind"]), (echo, HUB, RIDGE, "link"))
+        self.assertEqual(one["heard_on"], [HUB, MESA])
         self.assertEqual(one["hubs"], [HUB])
 
     def test_a_live_echo_waits_a_moment_for_its_origin(self):
         # A receiver is only seen keyed at a poll, so its row can start a little after the hub's link.
         rows = Rows()
-        rows.add(HUB, WEBB, 999.5)
+        rows.add(HUB, RIDGE, 999.5)
         self.assertEqual(merge(rows), [])
         rows = Rows()
-        rows.add(HUB, WEBB, 990.0)
+        rows.add(HUB, RIDGE, 990.0)
         [one] = merge(rows)
-        self.assertEqual((one["node"], one["source"], one["live"]), (HUB, WEBB, True))
+        self.assertEqual((one["node"], one["source"], one["live"]), (HUB, RIDGE, True))
 
     def test_a_live_origin_is_a_live_transmission_with_its_live_echoes(self):
         rows = Rows()
-        rows.add(WEBB, "local", 990.0)
-        rows.add(HUB, WEBB, 989.8)
+        rows.add(RIDGE, "local", 990.0)
+        rows.add(HUB, RIDGE, 989.8)
         [one] = merge(rows)
         self.assertTrue(one["live"])
-        self.assertEqual(one["heard_on"], [WEBB, HUB])
+        self.assertEqual(one["heard_on"], [RIDGE, HUB])
         self.assertEqual(one["hubs"], [HUB])
 
 

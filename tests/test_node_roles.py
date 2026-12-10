@@ -49,29 +49,29 @@ def load(nodes_ini: str):
 
 
 NETWORK = """\
-[603210]
+[1993]
 host = hub.example
 role = hub
 label = Hub
-multinodes = 603214,603215
+multinodes = 1994,1995
 
-[603214]
+[1994]
 role = hub
 label = Event 1
 
-[603215]
+[1995]
 label = Event 2
 role = hub
 
-[603212]
-host = utah.example
+[1991]
+host = mesa.example
 role = repeater
-label = Utah Hill
+label = Mesa Peak
 
-[57278]
+[1989]
 host = partner.example
 role = repeater
-label = Partner 449.350
+label = Valley
 operator = PTR
 exclusive = no
 control = hub
@@ -81,24 +81,24 @@ control = hub
 class NodeRoleConfigTests(unittest.TestCase):
     def test_roles_labels_and_operator_load_for_stanzas(self):
         settings = load(NETWORK)
-        hub = settings.node_info("603210")
+        hub = settings.node_info("1993")
         self.assertEqual((hub.role, hub.label), ("hub", "Hub"))
-        utah = settings.node_info("603212")
-        self.assertEqual((utah.role, utah.label, utah.operator), ("repeater", "Utah Hill", ""))
-        self.assertTrue(utah.exclusive)
-        self.assertEqual(utah.control, "direct")
-        partner = settings.node_info("57278")
+        mesa = settings.node_info("1991")
+        self.assertEqual((mesa.role, mesa.label, mesa.operator), ("repeater", "Mesa Peak", ""))
+        self.assertTrue(mesa.exclusive)
+        self.assertEqual(mesa.control, "direct")
+        partner = settings.node_info("1989")
         self.assertEqual((partner.role, partner.operator, partner.exclusive, partner.control),
                          ("repeater", "PTR", False, "hub"))
 
     def test_multinodes_take_roles_from_their_own_hostless_section(self):
         settings = load(NETWORK)
-        event = settings.node_info("603214")
+        event = settings.node_info("1994")
         self.assertEqual((event.role, event.label), ("hub", "Event 1"))
-        self.assertEqual(settings.node_info("603215").label, "Event 2")
+        self.assertEqual(settings.node_info("1995").label, "Event 2")
         # Still one AMI login: the event hubs share the hub's stanza.
-        self.assertIs(settings.node_by_id("603214"), settings.node_by_id("603210"))
-        self.assertEqual([node.node for node in settings.nodes], ["603210", "603212", "57278"])
+        self.assertIs(settings.node_by_id("1994"), settings.node_by_id("1993"))
+        self.assertEqual([node.node for node in settings.nodes], ["1993", "1991", "1989"])
 
     def test_has_roles(self):
         self.assertTrue(load(NETWORK).has_roles())
@@ -159,12 +159,12 @@ class NoRolesConfigTests(unittest.TestCase):
 class DisplayOrderTests(unittest.TestCase):
     def test_order_follows_the_file_when_roles_are_set(self):
         # Each stanza, then the nodes it lists in multinodes, in file order.
-        self.assertEqual(load(NETWORK).display_order(), ["603210", "603214", "603215", "603212", "57278"])
+        self.assertEqual(load(NETWORK).display_order(), ["1993", "1994", "1995", "1991", "1989"])
 
     def test_order_key_puts_unknown_nodes_last_in_numeric_order(self):
         settings = load(NETWORK)
-        ids = ["41201", "57278", "603210", "1999"]
-        self.assertEqual(sorted(ids, key=settings.display_key), ["603210", "57278", "41201", "1999"])
+        ids = ["41201", "1989", "1993", "1999"]
+        self.assertEqual(sorted(ids, key=settings.display_key), ["1993", "1989", "41201", "1999"])
 
 
 class HubDemoRolesTests(unittest.TestCase):

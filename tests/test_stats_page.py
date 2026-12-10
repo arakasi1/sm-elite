@@ -21,7 +21,7 @@ from smelite.totals import TotalsStore
 
 HUB_DEMO = Path(__file__).resolve().parents[1] / "config" / "hub-demo" / "smelite.ini"
 DENVER = ZoneInfo("America/Denver")
-HUB, WEBB = "1993", "1990"
+HUB, RIDGE = "1993", "1990"
 
 
 def at(text):
@@ -36,7 +36,7 @@ NOW = at("2026-12-10T12:00:00")
 def network_settings(**changes):
     return Settings(demo=True, timezone="America/Denver", nodes=[
         NodeConfig(node=HUB, host="hub", port=0, user="demo", password="", label="Hub", network=NodeInfo(role="hub")),
-        NodeConfig(node=WEBB, host="webb", port=0, user="demo", password="", label="Ridge Hill",
+        NodeConfig(node=RIDGE, host="ridge", port=0, user="demo", password="", label="Ridge Hill",
                    network=NodeInfo(role="repeater")),
     ], **changes)
 
@@ -89,7 +89,7 @@ class StatsApiCase(AioHTTPTestCase):
         self.assertEqual(response.status, status, body)
         return body
 
-    def keyups(self, *days, node=WEBB, seconds=10.0):
+    def keyups(self, *days, node=RIDGE, seconds=10.0):
         self.engine.daily.count([keyup(node, day, seconds) for day in days], [])
 
 
@@ -105,10 +105,10 @@ class PeriodTests(StatsApiCase):
         current, previous = body["current"], body["previous"]
         self.assertEqual((current["from"], current["to"]), ("2026-12-07", "2026-12-10"))
         self.assertEqual((previous["from"], previous["to"]), ("2026-11-30", "2026-12-03"))
-        self.assertEqual(current["total"][WEBB]["keyups"], 2)
-        self.assertEqual(previous["total"][WEBB]["keyups"], 2)
-        self.assertEqual(current["total"][WEBB]["talk_seconds"], 20.0)
-        self.assertEqual([period["nodes"][WEBB]["keyups"] for period in current["periods"]], [1, 1, 0, 0])
+        self.assertEqual(current["total"][RIDGE]["keyups"], 2)
+        self.assertEqual(previous["total"][RIDGE]["keyups"], 2)
+        self.assertEqual(current["total"][RIDGE]["talk_seconds"], 20.0)
+        self.assertEqual([period["nodes"][RIDGE]["keyups"] for period in current["periods"]], [1, 1, 0, 0])
 
     async def test_this_month_so_far_by_day(self):
         self.keyups("2026-11-05", "2026-11-10", "2026-11-11", "2026-12-01", "2026-12-02", "2026-12-02")
@@ -117,7 +117,7 @@ class PeriodTests(StatsApiCase):
         self.assertEqual((body["start"], body["end"], body["by"]), ("2026-12-01", "2026-12-31", "day"))
         self.assertEqual((current["from"], current["to"], len(current["periods"])), ("2026-12-01", "2026-12-10", 10))
         self.assertEqual((previous["from"], previous["to"]), ("2026-11-01", "2026-11-10"))
-        self.assertEqual((current["total"][WEBB]["keyups"], previous["total"][WEBB]["keyups"]), (3, 2))
+        self.assertEqual((current["total"][RIDGE]["keyups"], previous["total"][RIDGE]["keyups"]), (3, 2))
 
     async def test_this_year_so_far_by_month(self):
         self.keyups("2025-03-01", "2025-12-10", "2025-12-11", "2026-01-15", "2026-06-30", "2026-12-09")
@@ -126,16 +126,16 @@ class PeriodTests(StatsApiCase):
         self.assertEqual((body["start"], body["end"], body["by"]), ("2026-01-01", "2026-12-31", "month"))
         self.assertEqual((current["from"], current["to"]), ("2026-01-01", "2026-12-10"))
         self.assertEqual((previous["from"], previous["to"]), ("2025-01-01", "2025-12-10"))
-        self.assertEqual([period["nodes"][WEBB]["keyups"] for period in current["periods"]],
+        self.assertEqual([period["nodes"][RIDGE]["keyups"] for period in current["periods"]],
                          [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1])
-        self.assertEqual((current["total"][WEBB]["keyups"], previous["total"][WEBB]["keyups"]), (3, 2))
+        self.assertEqual((current["total"][RIDGE]["keyups"], previous["total"][RIDGE]["keyups"]), (3, 2))
 
     async def test_a_past_period_is_compared_whole(self):
         self.keyups("2026-10-31", "2026-11-30", "2026-11-01")
         body = await self.get("period=month&day=2026-11-17")
         self.assertEqual((body["current"]["from"], body["current"]["to"]), ("2026-11-01", "2026-11-30"))
         self.assertEqual((body["previous"]["from"], body["previous"]["to"]), ("2026-10-01", "2026-10-31"))
-        self.assertEqual((body["current"]["total"][WEBB]["keyups"], body["previous"]["total"][WEBB]["keyups"]), (2, 1))
+        self.assertEqual((body["current"]["total"][RIDGE]["keyups"], body["previous"]["total"][RIDGE]["keyups"]), (2, 1))
 
     async def test_a_month_longer_than_the_one_before_compares_with_all_of_it(self):
         body = await self.get("period=month&day=2026-03-31")
@@ -146,7 +146,7 @@ class PeriodTests(StatsApiCase):
         body = await self.get("period=day")
         self.assertEqual((body["current"]["from"], body["current"]["to"]), ("2026-12-10", "2026-12-10"))
         self.assertEqual((body["previous"]["from"], body["previous"]["to"]), ("2026-12-09", "2026-12-09"))
-        self.assertEqual((body["current"]["total"][WEBB]["keyups"], body["previous"]["total"][WEBB]["keyups"]), (2, 1))
+        self.assertEqual((body["current"]["total"][RIDGE]["keyups"], body["previous"]["total"][RIDGE]["keyups"]), (2, 1))
 
     async def test_bad_queries_are_refused(self):
         for query in ("period=fortnight", "day=yesterday", "day=2026-12-11", "day=2026-13-01", "day=0001-01-01"):
@@ -184,7 +184,7 @@ class SessionStatsTests(StatsApiCase):
         self.session("1991", "club", "2026-12-08", talks=(300.0,))  # our own node, not an outsider
         self.session("1996", "partner", "2026-12-08", talks=(300.0,))
         self.session("60000", "guest", "2026-12-04", talks=(500.0,))  # last week
-        self.session("61000", "guest", "2026-12-08", talks=(500.0,), node=WEBB)  # not on a hub
+        self.session("61000", "guest", "2026-12-08", talks=(500.0,), node=RIDGE)  # not on a hub
         talkers = (await self.get("period=week"))["talkers"]
         self.assertEqual((talkers["enabled"], talkers["keep_days"]), (True, 90))
         self.assertEqual(list(talkers["nodes"]), [HUB])
