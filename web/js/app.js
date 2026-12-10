@@ -4,7 +4,7 @@ const state = {
   stats: new Map(),
   voters: new Map(),
   heard: [],
-  // Live transmissions heard on the nodes this page watches (last heard by origin).
+  // Fork feature (last heard by origin): live transmissions heard on the nodes this page watches.
   heardLive: [],
   heardEnabled: false,
   favorites: [],
@@ -21,7 +21,7 @@ const state = {
   socketRetry: 0,
   socketOpened: false,
   heardBuffer: null,
-  network: null,
+  network: null, // Fork feature (repeater strip): hubs and repeaters, live (js/network.js).
 };
 
 const SOCKET_RETRY_MIN = 2000;
@@ -309,7 +309,7 @@ function renderControl() {
   const bar = $("control");
   bar.replaceChildren();
   const mine = commandableNodes();
-  if (mine.length && !mine.includes(state.local)) state.local = mine[0];
+  if (mine.length && !mine.includes(state.local)) state.local = mine[0]; // Fork feature (Advanced drawer): picked before the bar may hide
   // Fork feature (Advanced drawer): with node roles, only admins get this bar (js/advanced.js).
   // Find a node and Favorites still link from state.local; Disconnect first is admin-only there.
   if (state.boot.network && !admin()) {
@@ -325,7 +325,7 @@ function renderControl() {
   for (const id of mine) {
     const option = document.createElement("option");
     option.value = id;
-    option.textContent = nodeName(id);
+    option.textContent = nodeName(id); // Fork feature (node roles)
     option.selected = id === state.local;
     select.append(option);
   }
@@ -362,7 +362,7 @@ function renderControl() {
   if (operator()) {
     const tools = document.createElement("div");
     tools.className = "ctl-tools";
-    // With node roles, Announce and Schedule are on each hub card's menu instead.
+    // Fork feature (Advanced drawer): with node roles, Announce and Schedule are on each hub card's menu instead.
     const hubMenus = Boolean(state.boot.network);
     if (!hubMenus) tools.append(actionButton("Announce", openSounds));
     tools.append(actionButton("Who can connect", openAccess));
@@ -404,7 +404,7 @@ function renderControl() {
   });
   actions.append(custom);
   bar.append(head, actions);
-  if (state.boot.network) foldAdvanced(bar);
+  if (state.boot.network) foldAdvanced(bar); // Fork feature (Advanced drawer): js/advanced.js
 }
 
 function field(text) {
@@ -450,7 +450,7 @@ function pruneCards() {
     if (card.id === "network") continue; // Fork feature (repeater strip): network.js prunes inside it.
     if (!state.selected.includes(card.dataset.node)) card.remove();
   }
-  pruneNetwork();
+  pruneNetwork(); // Fork feature (repeater strip)
   for (const id of state.selected) {
     if (state.nodes.has(id)) renderSnapshot(state.nodes.get(id));
   }
@@ -501,6 +501,7 @@ function labelled(id, rest = "") {
   return parts;
 }
 
+// Fork feature (repeater strip): the hubs a repeater is in.
 const HUB_NONE = "Not in a hub";
 
 function hubsText(id) {
@@ -511,7 +512,7 @@ function hubsText(id) {
 }
 
 function compareNodes(a, b) {
-  if (state.boot?.network) {
+  if (state.boot?.network) { // Fork feature (node roles): config order
     const ids = allNodeIds();
     const rankA = ids.indexOf(String(a));
     const rankB = ids.indexOf(String(b));
@@ -532,6 +533,7 @@ function cardFor(id) {
   card = document.createElement("article");
   card.className = "card";
   card.dataset.node = id;
+  // Fork fix (quiet status block): the header holds an alert badge.
   card.innerHTML = `
     <header><h2 class="name"></h2><span class="alert-badge" hidden></span><span class="meta muted"></span></header>
     <div class="tx idle"></div>
@@ -543,7 +545,7 @@ function cardFor(id) {
       <tbody></tbody>
     </table>
     <details><summary>Link map</summary><svg class="map" role="img" aria-label="Link map"></svg></details>`;
-  if (networkNode(id)?.role === "repeater") {
+  if (networkNode(id)?.role === "repeater") { // Fork feature (repeater strip): the hubs it is in, beside the title
     const hubs = document.createElement("span");
     hubs.className = "hubs";
     card.querySelector("header .name").after(hubs);
@@ -562,8 +564,8 @@ function renderSnapshot(snap) {
     return;
   }
   const card = cardFor(snap.node);
-  card.querySelector(".name").replaceChildren(...labelled(snap.node, `${snap.node} · ${snap.desc || "Node"}`));
-  renderHubs(card);
+  card.querySelector(".name").replaceChildren(...labelled(snap.node, `${snap.node} · ${snap.desc || "Node"}`)); // Fork feature (node roles)
+  renderHubs(card); // Fork feature (repeater strip)
   const meta = [];
   if (!snap.online) meta.push(snap.error || "offline");
   else meta.push(uptimeLabel(snap.uptime));
@@ -575,7 +577,7 @@ function renderSnapshot(snap) {
   let label = TX_LABEL[mode] || "Idle";
   if (mode === "playback" && snap.remote_keyed_node) label += ` ${snap.remote_keyed_node}`;
   tx.textContent = label;
-  renderAlertBadge(card.querySelector(".alert-badge"), (snap.status || {}).alert || []);
+  renderAlertBadge(card.querySelector(".alert-badge"), (snap.status || {}).alert || []); // Fork fix (quiet status block)
   renderStatus(card.querySelector(".status"), snap.status || {});
   const body = card.querySelector("tbody");
   const seen = new Set();
@@ -605,7 +607,7 @@ function renderSnapshot(snap) {
     }
     const cells = row.children;
     cells[0].textContent = conn.node;
-    cells[1].replaceChildren(...labelled(conn.node, conn.desc || ""));
+    cells[1].replaceChildren(...labelled(conn.node, conn.desc || "")); // Fork feature (node roles)
     cells[2].textContent = clock(conn.since_unkey);
     cells[3].textContent = conn.elapsed || "";
     cells[4].textContent = conn.direction || "";
@@ -633,6 +635,7 @@ function renderSnapshot(snap) {
   paintTransmit();
 }
 
+// Fork feature (repeater strip): the hubs a repeater is in, beside its card title.
 function renderHubs(card) {
   const box = card.querySelector(".hubs");
   if (!box) return;
@@ -1043,7 +1046,7 @@ function renderFinder(items) {
           chooseTarget(item.node);
           sendCommand("connect");
         }, linked.has(item.node)),
-        ...(monitor ? [smallButton("Monitor", () => {
+        ...(monitor ? [smallButton("Monitor", () => { // Fork feature (Advanced drawer)
           chooseTarget(item.node);
           sendCommand("monitor");
         }, linked.has(item.node))] : []),
@@ -1088,12 +1091,12 @@ async function loadHeard() {
   const buffered = [];
   state.heardBuffer = buffered;
   try {
-    const kerchunks = display.hideKerchunks ? "&kerchunks=no" : "";
+    const kerchunks = display.hideKerchunks ? "&kerchunks=no" : ""; // Fork feature (last heard by origin)
     const data = await api(`/api/heard?nodes=${encodeURIComponent(state.selected.join(","))}&limit=50${kerchunks}`);
     if (state.heardBuffer !== buffered) return;
     state.heardEnabled = Boolean(data.enabled);
     state.heard = data.items || [];
-    state.heardLive = stampLive(data.live);
+    state.heardLive = stampLive(data.live); // Fork feature (last heard by origin)
     for (const entry of state.heardLive) alerts.seen.add(`${entry.node}:${entry.source}:${entry.started}`);
     state.heardBuffer = null;
     for (const message of buffered) onHeard(message);
@@ -1262,7 +1265,7 @@ function onHeard(message) {
   const known = new Set(state.heard.map((entry) => entry.id));
   const fresh = (message.done || []).filter((entry) => !known.has(entry.id));
   state.heard = [...fresh, ...state.heard].sort((a, b) => b.started - a.started).slice(0, 100);
-  state.heardLive = stampLive(message.live);
+  state.heardLive = stampLive(message.live); // Fork feature (last heard by origin)
   state.heardEnabled = true;
   renderHeard();
 }
@@ -1284,6 +1287,7 @@ function renderHeard() {
   host.append(title, note);
 
   const many = state.selected.length > 1;
+  // Fork feature (last heard by origin): one list for the page; kerchunks can be hidden.
   const shown = (entry) => heardOnPage(entry) && !(display.hideKerchunks && entry.kerchunk);
   const live = state.heardLive.filter(shown);
   live.sort((a, b) => a.started - b.started);
@@ -1299,6 +1303,7 @@ function renderHeard() {
   const table = document.createElement("table");
   table.className = "heard";
   const head = document.createElement("tr");
+  // Fork feature (last heard by origin): with node roles, From and Hub columns replace On, Node and Who.
   const network = Boolean(state.boot?.network);
   const labels = network ? ["When", "From", "Hub", "Length"] : ["When", ...(many ? ["On"] : []), "Node", "Who", "Length"];
   for (const label of labels) {
@@ -1323,7 +1328,7 @@ function renderHeard() {
     }
     if (many) {
       const on = document.createElement("td");
-      on.textContent = nodeLabel(entry.node) || entry.node;
+      on.textContent = nodeLabel(entry.node) || entry.node; // Fork feature (node roles)
       row.append(on);
     }
     const node = document.createElement("td");
@@ -1331,13 +1336,13 @@ function renderHeard() {
       node.textContent = "RF";
       node.className = "muted";
     } else {
-      node.textContent = nodeName(entry.source);
+      node.textContent = nodeName(entry.source); // Fork feature (node roles)
       node.className = "node";
       node.addEventListener("click", () => chooseTarget(entry.source));
     }
     const who = document.createElement("td");
     who.textContent = entry.desc || "";
-    row.append(node, who, heardLength(entry));
+    row.append(node, who, heardLength(entry)); // Fork feature (last heard by origin)
     body.append(row);
   }
   table.append(thead, body);
@@ -1423,6 +1428,7 @@ const DISPLAY_PARTS = [
   ["Node cards", [
     ["tx", "Transmit status"],
     ["alerts", "Alerts and weather"],
+    // Fork fix (machine stats in the header pill): CPU, load and disk are no longer card parts.
     ["links", "Connection table"],
     ["map", "Link map"],
   ]],
@@ -1435,8 +1441,9 @@ const DISPLAY_PARTS = [
     ["col-mode", "Mode"],
   ]],
 ];
-const CONTROL_PARTS = new Set(["finder", "favorites"]);
+const CONTROL_PARTS = new Set(["finder", "favorites"]); // Fork feature (side panel order)
 const HEARD_ROWS = [5, 10, 25, 50];
+// hideKerchunks: Fork feature (last heard by origin)
 const display = { hidden: new Set(), heardRows: 5, tempUnit: "F", hideKerchunks: false };
 
 function loadDisplay() {
@@ -1445,7 +1452,7 @@ function loadDisplay() {
     display.hidden = new Set(Array.isArray(saved.hidden) ? saved.hidden : []);
     if (HEARD_ROWS.includes(saved.heardRows)) display.heardRows = saved.heardRows;
     if (saved.tempUnit === "C" || saved.tempUnit === "F") display.tempUnit = saved.tempUnit;
-    display.hideKerchunks = saved.hideKerchunks === true;
+    display.hideKerchunks = saved.hideKerchunks === true; // Fork feature (last heard by origin)
   } catch {
     localStorage.removeItem(DISPLAY_KEY);
   }
@@ -1457,7 +1464,7 @@ function saveDisplay() {
     hidden: [...display.hidden],
     heardRows: display.heardRows,
     tempUnit: display.tempUnit,
-    hideKerchunks: display.hideKerchunks,
+    hideKerchunks: display.hideKerchunks, // Fork feature (last heard by origin)
   }));
   applyDisplay();
   renderHeard();
@@ -1472,7 +1479,7 @@ function applyDisplay() {
       document.body.classList.toggle(`hide-${key}`, hide);
     }
   }
-  $("finder").hidden = !operator();
+  $("finder").hidden = !operator(); // Fork feature (side panel order)
   $("favorites").hidden = !operator();
 }
 
@@ -1486,7 +1493,7 @@ function openDisplay() {
     legend.textContent = group;
     set.append(legend);
     for (const [key, label] of parts) {
-      if (CONTROL_PARTS.has(key) && !operator()) continue;
+      if (CONTROL_PARTS.has(key) && !operator()) continue; // Fork feature (side panel order)
       const wrap = document.createElement("label");
       wrap.className = "check";
       const box = document.createElement("input");
@@ -1504,7 +1511,7 @@ function openDisplay() {
   }
   $("display-heard-rows").value = String(display.heardRows);
   $("display-temp-unit").value = display.tempUnit;
-  $("display-hide-kerchunks").checked = display.hideKerchunks;
+  $("display-hide-kerchunks").checked = display.hideKerchunks; // Fork feature (last heard by origin)
   $("display-dialog").showModal();
 }
 
@@ -1519,6 +1526,7 @@ function wireDisplay() {
     display.tempUnit = event.target.value === "C" ? "C" : "F";
     saveDisplay();
   });
+  // Fork feature (last heard by origin): hide kerchunks.
   $("display-hide-kerchunks").addEventListener("change", (event) => {
     display.hideKerchunks = event.target.checked;
     saveDisplay();
@@ -1583,7 +1591,7 @@ function connectSocket() {
       renderVoters();
     } else if (message.type === "heard") {
       onHeard(message);
-    } else if (message.type === "network") {
+    } else if (message.type === "network") { // Fork feature (repeater strip): network, network_view and today messages
       state.network = message.data;
       for (const card of $("nodes").querySelectorAll(".card")) renderHubs(card);
       redrawNetwork();
@@ -1662,6 +1670,7 @@ function renderHealthDetail(rows) {
   panel.append(list, note);
 }
 
+// Fork fix (machine stats in the header pill): the pill's tooltip and panel carry the figures.
 async function refreshHealth() {
   const pill = $("health");
   try {
@@ -1672,7 +1681,7 @@ async function refreshHealth() {
     if (host.temp_c !== undefined && host.temp_c !== null) bits.push(healthTempLabel(host.temp_c));
     if (host.load) bits.push(`load ${host.load[0]}`);
     if (host.disk_pct !== undefined && host.disk_pct !== null) bits.push(`disk ${host.disk_pct}%`);
-    pill.textContent = bits.join(" · ") || "online";
+    pill.textContent = bits.join(" · ") || "online"; // Fork feature (machine stats in the header pill)
     const rows = healthDetail(host);
     pill.title = ["This SM-Elite server (not remote AllStar nodes)",
       ...rows.map((row) => `${row.label}: ${row.value}${HEALTH_WORDS[row.level] ? ` (${HEALTH_WORDS[row.level]})` : ""}`)].join("\n");
@@ -1985,7 +1994,7 @@ function fillSoundsNodeSelect() {
   if (!pick || !wrap) return mine[0] || "";
   const preferred = sounds_state.node || state.local || mine[0] || "";
   const selected = mine.includes(preferred) ? preferred : (mine[0] || "");
-  pick.replaceChildren(...mine.map((id) => new Option(nodeName(id), id, false, id === selected)));
+  pick.replaceChildren(...mine.map((id) => new Option(nodeName(id), id, false, id === selected))); // Fork feature (node roles)
   wrap.hidden = mine.length < 2;
   return selected;
 }
@@ -1995,7 +2004,7 @@ function setSoundsNode(id) {
   if (!node) return;
   sounds_state.node = node;
   setLocalNode(node);
-  $("sounds-title").textContent = `Announce on ${nodeName(node)}`;
+  $("sounds-title").textContent = `Announce on ${nodeName(node)}`; // Fork feature (node roles)
   const pick = document.querySelector("#sounds-node");
   if (pick && pick.value !== node && [...pick.options].some((option) => option.value === node)) {
     pick.value = node;
@@ -2250,7 +2259,7 @@ function renderScheduleList() {
     actions.className = "row-actions";
     actions.append(
       smallButton("Edit", () => editJob(job)),
-      ...(offered.has(job.action) ? [
+      ...(offered.has(job.action) ? [ // Fork feature (Advanced drawer)
         smallButton(job.enabled ? "Pause" : "Resume", () => toggleJob(job)),
         smallButton("Run now", () => runJob(job)),
       ] : []),
@@ -2310,7 +2319,7 @@ function resetScheduleForm() {
   const info = schedule_state.info;
   const form = $("schedule-form");
   form.reset();
-  form.node.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
+  form.node.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local))); // Fork feature (node roles)
   form.kind.replaceChildren(...info.actions.map((item) => new Option(item.label, item.id)));
   form.sound.replaceChildren(...info.sounds.map((name) => new Option(name, name)));
   form.template.replaceChildren(...info.commands.map((item) => new Option(item.label, item.command)));
@@ -2325,7 +2334,7 @@ function editJob(job) {
   resetScheduleForm();
   const form = $("schedule-form");
   if (job) {
-    if (![...form.node.options].some((option) => option.value === job.node)) form.node.append(new Option(nodeName(job.node), job.node));
+    if (![...form.node.options].some((option) => option.value === job.node)) form.node.append(new Option(nodeName(job.node), job.node)); // Fork feature (node roles)
     form.node.value = job.node;
     form.kind.value = job.action;
     form.target.value = job.target;
@@ -2680,7 +2689,7 @@ async function loadSystem() {
     renderSystem(info);
     $("system-title").textContent = `System · ${info.hostname}`;
     const nodes = $("db-node");
-    if (!nodes.options.length) nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
+    if (!nodes.options.length) nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local))); // Fork feature (node roles)
     $("system-status").textContent = `Updated ${new Date().toLocaleTimeString()}.`;
   } catch (error) {
     $("system-status").textContent = error.message;
@@ -2939,7 +2948,7 @@ async function openAdmin() {
     ? `Saving here is turned off: ${problems.join("; ")}.`
     : "The root helper is not installed, so saving files, reboot, and shutdown will fail. See deploy/smelite-admin.";
   const nodes = $("admin-node");
-  nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
+  nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local))); // Fork feature (node roles)
   const files = $("admin-file");
   files.replaceChildren();
   for (const [group, label] of [["asterisk", "Asterisk"], ["sm-elite", "SM-Elite"]]) {
@@ -3338,7 +3347,7 @@ async function boot() {
   refreshHealth();
   setInterval(refreshHealth, 15000);
   setInterval(() => {
-    if (state.heardLive.some(heardOnPage)) renderHeard();
+    if (state.heardLive.some(heardOnPage)) renderHeard(); // Fork feature (last heard by origin)
   }, 1000);
 }
 

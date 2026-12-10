@@ -10,6 +10,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="theme-color" content="#10161c">
   <link rel="stylesheet" href="css/app.css">
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, stats page): their stylesheets -->
   <link rel="stylesheet" href="css/network.css">
   <link rel="stylesheet" href="css/verbs.css">
   <link rel="stylesheet" href="css/advanced.css">
@@ -26,10 +27,12 @@
       </div>
     </div>
     <div class="top-actions">
+      <!-- Fork fix (machine stats in the header pill): the pill opens a detail panel. -->
       <details class="menu" id="health-menu">
         <summary id="health" class="pill">…</summary>
         <div class="menu-panel health-detail" id="health-detail" hidden></div>
       </details>
+      <!-- Fork feature (connection history, stats page) -->
       <button id="sessions-btn" type="button" class="ghost" hidden>Connections</button>
       <button id="stats-btn" type="button" class="ghost" hidden>Stats</button>
       <details class="menu" id="settings-menu">
@@ -68,6 +71,7 @@
       </div>
     </section>
     <aside class="side">
+      <!-- Fork feature (side panel order): Last heard comes first. -->
       <section id="heard" class="panel" aria-label="Last heard" hidden></section>
       <section id="finder" class="panel" aria-label="Find a node">
         <h2>Find a node</h2>
@@ -356,6 +360,7 @@
         <option value="50">50</option>
       </select>
     </label>
+    <!-- Fork feature (last heard by origin) -->
     <label class="check"><input type="checkbox" id="display-hide-kerchunks"> Hide kerchunks (short key-ups on a node's own receiver) in Last heard</label>
     <label class="inline">Top-bar temperature
       <select id="display-temp-unit">
@@ -529,6 +534,7 @@
     <form method="dialog"><button value="ok">Close</button></form>
   </dialog>
 
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, connection history, stats page): their scripts -->
   <script src="js/network.js"></script>
   <script src="js/verbs.js"></script>
   <script src="js/advanced.js"></script>
