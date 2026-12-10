@@ -728,18 +728,21 @@ class PollGroupIsolationTests(unittest.IsolatedAsyncioTestCase):
 
         engine, socket = self.engine()
         polls = {"1998": 0, "1999": 0}
+        healthy_twice = asyncio.Event()
 
         async def poll_node(node_id):
             polls[node_id] += 1
             if node_id == "1998":
                 raise RuntimeError("history store failed")
+            if polls["1999"] >= 2:
+                healthy_twice.set()
             return demo.snapshot(node_id)
 
         engine._poll_node = poll_node
         task = asyncio.create_task(engine._poll_loop())
         try:
             with self.assertLogs("smelite", "ERROR") as logged:
-                await asyncio.sleep(1.0)
+                await asyncio.wait_for(healthy_twice.wait(), 2)
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
