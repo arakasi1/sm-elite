@@ -1,0 +1,12 @@
+[Unit]
+Description=Download a fresh SM-Elite ISP database each month
+
+# Installed disabled, since it fetches from the internet. Turn it on with
+#   sudo systemctl enable --now sm-elite-isp-update.timer
+[Timer]
+OnCalendar=*-*-03 04:00
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

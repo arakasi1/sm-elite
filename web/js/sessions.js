@@ -3,6 +3,9 @@
 // connected and dropped, key-ups and talk time, and its class (Club, Partner,
 // Member, Guest). The server leaves IP addresses out for anyone below operator,
 // so this page shows the IP column only when the response carries it.
+// Fork feature (ISP lookup): operators also get an ISP column, with DB-IP's
+// credit under the table, when the site has the ISP database (or rows saved
+// while it had one).
 //
 // Loaded before app.js; uses its globals (state, $, api, BASE, nodeName,
 // whenLabel, lengthLabel) only when called. app.js calls wireSessions at boot.
@@ -66,12 +69,18 @@ function sessionsDialog() {
   tools.append(search, csvButton, refresh);
   const count = Object.assign(document.createElement("p"), { id: "sessions-count", className: "hint" });
   const table = Object.assign(document.createElement("div"), { id: "sessions-table", className: "db-table" });
+  // DB-IP's licence (CC BY 4.0) asks for a link back wherever its data is shown.
+  const credit = Object.assign(document.createElement("p"), { id: "sessions-credit", className: "hint", hidden: true });
+  const dbip = Object.assign(document.createElement("a"), {
+    href: "https://db-ip.com", target: "_blank", rel: "noopener noreferrer", textContent: "IP to ASN data by DB-IP",
+  });
+  credit.append("ISP: ", dbip, " (CC BY 4.0).");
   const actions = document.createElement("div");
   actions.className = "dialog-actions";
   const close = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Close" });
   close.addEventListener("click", () => dialog.close());
   actions.append(close);
-  dialog.append(title, filters, tools, count, table, actions);
+  dialog.append(title, filters, tools, count, table, credit, actions);
   document.body.append(dialog);
   return dialog;
 }
@@ -100,6 +109,7 @@ async function loadSessions() {
     if (!data.enabled) {
       $("sessions-count").textContent = "Connection history is off on this dashboard.";
       $("sessions-table").replaceChildren();
+      $("sessions-credit").hidden = true;
       return;
     }
     renderSessions(data);
@@ -118,6 +128,8 @@ function renderSessions(data) {
   const head = table.createTHead().insertRow();
   const labels = ["Connected", "Disconnected", "Length", "On", "Who", "Class", "Key-ups", "Talk"];
   if (data.private) labels.push("IP");
+  const isp = Boolean(data.private && (data.isp || rows.some((row) => row.isp)));
+  if (isp) labels.push("ISP");
   for (const label of labels) head.append(Object.assign(document.createElement("th"), { textContent: label }));
   const body = table.createTBody();
   for (const row of rows) {
@@ -134,10 +146,12 @@ function renderSessions(data) {
     line.insertCell().textContent = row.keyups;
     line.insertCell().textContent = row.talk_seconds ? lengthLabel(row.talk_seconds) : "—";
     if (data.private) line.insertCell().textContent = row.ip || "—";
+    if (isp) line.insertCell().textContent = row.isp || "—";
     // Times, lengths and node names read badly split over two lines; Who takes the slack.
     for (const index of [1, 2, 3, 7]) line.cells[index].style.whiteSpace = "nowrap";
   }
   $("sessions-table").replaceChildren(table);
+  $("sessions-credit").hidden = !isp;
 }
 
 async function downloadSessions() {

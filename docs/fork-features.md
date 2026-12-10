@@ -106,6 +106,16 @@ Records a session for every link on the watched nodes: who (node number or app u
 - **Change on every site (general fix):** the page's live connection no longer carries link IP addresses, whether or not this feature is on (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). The page never showed them, but with `public = read` anyone could read them from it.
 - **Turn it on:** `[sessions] enabled = yes` in `smelite.ini`. Off by default, since it stores visitors' IP addresses ([ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md)). With it off nothing is recorded, the button is hidden and `/api/sessions` answers `{"enabled": false}`. The hub demo has it on.
 - **Settings** in `[sessions]`: `enabled` (default `no`), `keep_days` (default 90). Sessions are in the "Last heard, daily totals, connection history and the action log" part of a [settings backup](backup.md). See [Connection history](connection-history.md).
+- **Operators limited to certain nodes** get addresses (and ISPs) only for sessions on those nodes, and can search by them only there.
+
+## ISP for connection sessions
+
+Adds the ISP (the network owner) to each [connection history](#connection-history) session, looked up once when the session starts in DB-IP's free **IP to ASN Lite** database, an offline file read with `python3-maxminddb`. No address is sent to any outside service. Operators and admins see an ISP column in the history page and CSV, with a credit to DB-IP under the table, and can search by ISP; viewers never receive it.
+
+- **Turn it on:** put the database at `/var/lib/sm-elite/dbip-asn-lite.mmdb`, by hand or with the monthly download: `sudo systemctl enable --now sm-elite-isp-update.timer`. The timer is installed **off**, since it fetches from the internet ([ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md)). With no file the ISP stays blank and the page has no ISP column. Connection history must be on.
+- **Settings** in `[sessions]`: `isp_database` (default `dbip-asn-lite.mmdb` in the data folder). See [Connection history: ISP](connection-history.md#isp).
+- **Packaging:** the `.deb` recommends `python3-maxminddb` (without it, ISPs stay blank) and ships `sm-elite-isp-update.service` and `.timer` (disabled), which run `/usr/lib/sm-elite/isp_update.py` as `smelite`. A failed download keeps the old file.
+- **Credit:** the data is by [DB-IP](https://db-ip.com), CC BY 4.0.
 
 ## Daylight theme, site stylesheet, theme fonts and phone layout
 

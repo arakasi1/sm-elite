@@ -26,6 +26,7 @@ Restart the service. While it is on, every configured node is polled all the tim
 | Key-ups, Talk | Key-ups heard from that link during the session, and their total length. Counted whether or not Last heard is on |
 | Class | Club, Partner, Member or Guest (below) |
 | IP | The address from the node's link list. Operators and admins only |
+| ISP | Who owns the address's network, from an offline database ([below](#isp)). Operators and admins only, and only once the site has the database |
 
 A link between two nodes SM-Elite watches shows on both of them, so it is kept once: on the hub end, or, when neither or both ends are hubs, on the node that comes first in `nodes.ini`.
 
@@ -42,11 +43,24 @@ Each session gets its class when it starts, in this order:
 
 Sessions are saved as they start and end, and each open session's last sighting is saved every minute. After a restart, a link that has been up since before its last sighting carries on in its session; a link that dropped while SM-Elite was down is closed at its last sighting, and one made again since is a new session. While running, a link is a new session when its link timer starts again from zero. A node whose poll fails leaves its sessions open; after 5 minutes without a reading they are closed at the last poll that saw them, and reopened if the node comes back with the same link still up.
 
+## ISP
+
+Each session can show the ISP behind its address: the network owner (AS organization) from DB-IP's free **IP to ASN Lite** database, read from a file on the node with Debian's `python3-maxminddb` (a recommended package, installed with SM-Elite unless recommends are turned off). The ISP is looked up once, when the session starts, and saved with it. No address is ever sent to an outside service.
+
+The ISP appears only while the database file is there: `/var/lib/sm-elite/dbip-asn-lite.mmdb` (`dbip-asn-lite.mmdb` in the data folder), or the path in `[sessions] isp_database`. With no file, or without `python3-maxminddb`, the ISP stays blank and nothing else changes. Sessions saved without it stay blank; a new or replaced file is used from the next session on, with no restart.
+
+Get the file either way:
+
+- **Monthly download.** The package installs `sm-elite-isp-update.timer`, **off**, since it fetches from the internet. Turn it on with `sudo systemctl enable --now sm-elite-isp-update.timer`; it downloads the current month's file (or last month's, early in a month) from `download.db-ip.com` on the 3rd of each month, as the `smelite` account. Run it now with `sudo systemctl start sm-elite-isp-update`; its output is in `journalctl -u sm-elite-isp-update`. A failed or damaged download keeps the copy already there. It saves to `/var/lib/sm-elite/dbip-asn-lite.mmdb`; if you set `isp_database` elsewhere, copy the file there yourself.
+- **By hand.** Download `dbip-asn-lite-YYYY-MM.mmdb.gz` from [db-ip.com](https://db-ip.com/db/download/ip-to-asn-lite), then `gunzip` it to `/var/lib/sm-elite/dbip-asn-lite.mmdb` (readable by the `smelite` account).
+
+The data is [IP to ASN data by DB-IP](https://db-ip.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The history page credits DB-IP under the table whenever it shows the ISP column.
+
 ## The page
 
 The **Connections** button at the top of the page opens the history, newest first. Pick a time range (past hour, 3, 12, 24 or 48 hours, 7 or 90 days: every session that was up at some point in it), the node it was on, the class, and active or ended, and search by node number, callsign, description or class. **Download CSV** saves every matching session; the table shows the newest 500.
 
-Anyone who can see the dashboard can open it, like Last heard (with `public = none`, only logged-in users). Only operators and admins get the IP column, in the page and the CSV, and only they can search by address. Viewers and visitors who are not logged in never receive an address: the server leaves the field out.
+Anyone who can see the dashboard can open it, like Last heard (with `public = none`, only logged-in users). Only operators and admins get the IP and ISP columns, in the page and the CSV, and only they can search by address or ISP. An operator limited to certain nodes gets them only for sessions on those nodes: other nodes' sessions come without the fields (blank in the CSV), and a search by address or ISP doesn't match them. Viewers and visitors who are not logged in never receive an address or ISP: the server leaves the fields out.
 
 Since this feature, link addresses are no longer sent over the page's live connection to anyone, on any site: the page never showed them, and that connection is open to visitors on a public site.
 
@@ -56,7 +70,7 @@ Each new session adds one to its node's [daily totals](last-heard.md#daily-total
 
 ## API
 
-`GET /api/sessions?hours=24&node=1993&class=guest&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `member`, `guest`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` when `private` is true (operators and admins). `GET /api/sessions.csv` takes the same filters and returns every match.
+`GET /api/sessions?hours=24&node=1993&class=guest&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `member`, `guest`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP or ISP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` and `"isp"` (blank when unknown) when `private` is true (operators and admins; for an operator limited to certain nodes, on those nodes' sessions only). A `private` reply also has `"isp"`: whether the site has the ISP database. `GET /api/sessions.csv` takes the same filters and returns every match, with `ip` and `isp` columns for operators and admins.
 
 ## Backup
 

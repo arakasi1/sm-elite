@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build sm-elite .deb packages into dist/ for Debian 12 (bookworm) and/or
-# Debian 13 (trixie). Needs: sudo apt install debhelper python3-aiohttp
+# Debian 13 (trixie). Needs: sudo apt install debhelper python3-aiohttp python3-maxminddb
 #
 # Usage:
 #   ./deploy/build-deb.sh              # both suites

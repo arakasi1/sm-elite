@@ -31,6 +31,7 @@ from .favorites import Favorite, add_favorite, list_files, load_file, remove_fav
 from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
 from .sessions import CLASSES as SESSION_CLASSES, PRIVATE as SESSION_PRIVATE, STATES as SESSION_STATES, public_view
+from .sessions import Private as SessionPrivate
 from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
@@ -946,7 +947,8 @@ async def totals(request: web.Request) -> web.Response:
     return web.json_response({"enabled": True, "timezone": engine.settings.timezone or _local_zone(), "today": today, **found})
 
 
-# Fork feature (connection history): public like Last heard, but only operators and admins get IP addresses.
+# Fork feature (connection history): public like Last heard, but only operators and admins get IP addresses
+# and ISPs, and an operator limited to some nodes only on those nodes' sessions.
 
 SESSION_COLUMNS = (
     "connected", "disconnected", "seconds", "on", "node", "description", "class", "direction", "keyups",
@@ -976,8 +978,14 @@ def _session_filters(request: web.Request) -> dict:
     return filters
 
 
-def _sees_private(request: web.Request) -> bool:
-    return _require(request, "operator") is not None
+def _sees_private(request: web.Request) -> SessionPrivate:
+    """Whose IP and ISP the user sees: every session's, those on the nodes they may command, or none."""
+    user = _require(request, "operator")
+    if user is None:
+        return False
+    if user.allows("admin") or user.nodes is None:
+        return True
+    return frozenset(user.nodes)
 
 
 async def sessions_list(request: web.Request) -> web.Response:
@@ -992,13 +1000,18 @@ async def sessions_list(request: web.Request) -> web.Response:
     filters = _session_filters(request)
     private = filters["private"]
     store = engine.session_store
-    return web.json_response({
+    payload = {
         "enabled": True,
         "keep_days": store.keep_days,
-        "private": private,
+        "private": bool(private),
         "total": store.count(**filters),
         "items": [public_view(item, private) for item in store.find(limit, **filters)],
-    })
+    }
+    if private:
+        # Fork feature (ISP lookup): whether there is a database, for the ISP column and DB-IP's credit.
+        isp = engine.sessions.isp
+        payload["isp"] = isp is not None and isp.available()
+    return web.json_response(payload)
 
 
 async def sessions_csv(request: web.Request) -> web.Response:

@@ -45,7 +45,7 @@ python3 -m unittest discover -s tests
 ## Building the package
 
 ```bash
-sudo apt install debhelper python3-aiohttp
+sudo apt install debhelper python3-aiohttp python3-maxminddb
 ./deploy/build-deb.sh              # both suites
 ./deploy/build-deb.sh bookworm     # Debian 12 only → dist/sm-elite_<ver>-1.deb12_all.deb
 ./deploy/build-deb.sh trixie       # Debian 13 only → dist/sm-elite_<ver>-1.deb13_all.deb

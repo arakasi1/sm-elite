@@ -24,13 +24,14 @@ Then open `http://<node>/sm-elite/`. On an ASL3 appliance, port 80 forwards to H
 
 The package:
 
-1. pulls in `python3-aiohttp`, `apache2`, and `sudo`
+1. pulls in `python3-aiohttp`, `apache2`, and `sudo`, and `python3-maxminddb` (recommended; the optional ISP lookup needs it)
 2. creates the `smelite` system account the dashboard runs as
 3. reads the node numbers and callsign from `/etc/asterisk/rpt.conf` and the AMI login from `/etc/asterisk/manager.conf`, and writes `/etc/sm-elite/smelite.ini` and `nodes.ini` (readable only by root and the `smelite` group; the AMI password is never printed)
 4. copies an existing Supermon `favorites.ini` into `/etc/sm-elite` when it finds one, so removing Supermon later leaves your favorites in place
 5. starts the `sm-elite` service on `127.0.0.1:8420` and publishes it through Apache at `/sm-elite/` on ports 80 and 443
 6. turns on the admin tools through `/usr/lib/sm-elite/smelite-admin` and its sudoers rule (set `[admin] enabled = no` to turn them off; see [Admin tools](admin.md))
 7. writes `/etc/sm-elite/node_info.ini` (copied from supermon-ng when it is there) and starts `sm-elite-node-status.timer`, which fills in the [node status block](node-status.md)
+8. installs `sm-elite-isp-update.timer` turned **off**: it downloads the database that gives [connection history](connection-history.md#isp) sessions their ISP, and fetches from the internet only once you enable it
 
 **Updating**: `sudo apt update && sudo apt upgrade`, or install the newer release file the same way. Your config, users, and history are kept and the service restarts on the new version.
 

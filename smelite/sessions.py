@@ -18,20 +18,25 @@ hub end, or with no hub (or two) on the node that comes first in config order.
 
 Sessions are written when they open and updated as they change, so a restart
 finds the open ones and carries on with them instead of starting new ones.
-The page and API leave the IP out for anyone below operator (``public_view``).
+The page and API leave the IP and ISP out for anyone below operator
+(``public_view``). The ISP comes from an offline database (``isp.IspLookup``),
+looked up once when a session starts.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import AbstractSet, Any, Protocol, Union
 
 from .history import KeyTracker
 from .network import is_established
 from .store import SQLiteStore
+
+log = logging.getLogger(__name__)
 
 CLUB, PARTNER, MEMBER, GUEST = "club", "partner", "member", "guest"
 CLASSES = (CLUB, PARTNER, MEMBER, GUEST)
@@ -42,8 +47,10 @@ STATES = ("active", "ended")
 SAME_LINK = 1.0
 # A node unreadable for this long has its sessions closed at the last poll that saw them.
 OFFLINE_CLOSE = 300.0
-# Fields only operators and admins receive (#42 adds the ISP here).
-PRIVATE = ("ip",)
+# Fields only operators and admins receive; an operator limited to some nodes, on those nodes' sessions only.
+PRIVATE = ("ip", "isp")
+# Whose private fields a user sees: every session's (True), none (False), or those on these nodes.
+Private = Union[bool, AbstractSet[str]]
 SEARCHED = ("node", "remote", "desc", "class")
 MAX_ROWS = 1000
 
@@ -95,6 +102,7 @@ def _row(row: Any, now: float) -> dict[str, Any]:
         "remote": row["remote"],
         "desc": row["desc"],
         "ip": row["ip"],
+        "isp": row["isp"] or "",
         "class": row["class"],
         "direction": row["direction"],
         "connected": row["connected"],
@@ -106,9 +114,16 @@ def _row(row: Any, now: float) -> dict[str, Any]:
     }
 
 
-def public_view(item: dict[str, Any], private: bool) -> dict[str, Any]:
-    """A session as sent to a user: without the private fields unless ``private`` (operator or admin)."""
-    return dict(item) if private else {key: value for key, value in item.items() if key not in PRIVATE}
+def shows_private(private: Private, node: str) -> bool:
+    """Whether a user who sees ``private`` sees the private fields of a session on ``node``."""
+    return private is True or (not isinstance(private, bool) and node in private)
+
+
+def public_view(item: dict[str, Any], private: Private) -> dict[str, Any]:
+    """A session as sent to a user: without the private fields unless ``private`` covers its node."""
+    if shows_private(private, item["node"]):
+        return dict(item)
+    return {key: value for key, value in item.items() if key not in PRIVATE}
 
 
 class SessionStore(SQLiteStore):
@@ -141,14 +156,20 @@ class SessionStore(SQLiteStore):
             CREATE INDEX IF NOT EXISTS sessions_connected ON sessions (connected DESC);
             """
         )
+        # Fork feature (ISP lookup): files from before it have no ISP column.
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(sessions)")}
+        if "isp" not in columns:
+            self._db.execute("ALTER TABLE sessions ADD COLUMN isp TEXT NOT NULL DEFAULT ''")
         self._db.commit()
 
     def insert(self, node: str, remote: str, desc: str, ip: str | None, cls: str, direction: str, connected: float,
-               seen: float) -> int:
+               seen: float, isp: str = "") -> int:
+        """Save a new open session; its id."""
         cur = self._db.execute(
-            "INSERT INTO sessions (node, remote, desc, ip, class, direction, connected, last_seen)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (node, _clip(remote, 32), _clip(desc, 200), _clip(ip, 64) or None, cls, _clip(direction, 8), connected, seen),
+            "INSERT INTO sessions (node, remote, desc, ip, class, direction, connected, last_seen, isp)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (node, _clip(remote, 32), _clip(desc, 200), _clip(ip, 64) or None, cls, _clip(direction, 8), connected, seen,
+             _clip(isp, 200)),
         )
         self._db.commit()
         return int(cur.lastrowid)
@@ -198,7 +219,7 @@ class SessionStore(SQLiteStore):
         cls: str | None = None,
         state: str | None = None,
         query: str = "",
-        private: bool = False,
+        private: Private = False,
     ) -> tuple[str, list[Any]]:
         where: list[str] = []
         params: list[Any] = []
@@ -216,12 +237,19 @@ class SessionStore(SQLiteStore):
             where.append("disconnected IS NULL")
         elif state == "ended":
             where.append("disconnected IS NOT NULL")
-        # Searching by address would let anyone probe for one, so only those who see it may.
-        columns = SEARCHED + (PRIVATE if private else ())
+        # Searching by address or ISP would let anyone probe for one, so only those who see it may, and
+        # an operator limited to some nodes only on those nodes' sessions.
+        columns = SEARCHED + (PRIVATE if private is True else ())
+        limited = sorted(private) if private and not isinstance(private, bool) else []
         for word in query.split()[:10]:
             pattern = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            where.append("(" + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns) + ")")
+            matches = [f"{column} LIKE ? ESCAPE '\\'" for column in columns]
             params += [pattern] * len(columns)
+            if limited:
+                hidden = " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in PRIVATE)
+                matches.append(f"(node IN ({', '.join('?' * len(limited))}) AND ({hidden}))")
+                params += [*limited, *[pattern] * len(PRIVATE)]
+            where.append("(" + " OR ".join(matches) + ")")
         return (f"WHERE {' AND '.join(where)}" if where else ""), params
 
     def find(self, limit: int = 500, now: float | None = None, **filters: Any) -> list[dict[str, Any]]:
@@ -256,6 +284,18 @@ class SessionStore(SQLiteStore):
         return cur.rowcount
 
 
+class IspSource(Protocol):
+    """Where ISPs come from (``isp.IspLookup``)."""
+
+    def available(self) -> bool:
+        """Whether there is a database to look in."""
+        ...
+
+    def lookup(self, ip: str | None) -> str:
+        """The ISP for an address, or "" when unknown."""
+        ...
+
+
 class SessionTracker:
     """Turn snapshots from every watched node into sessions in ``SessionStore``.
 
@@ -263,11 +303,15 @@ class SessionTracker:
     hub``, ``partners`` the repeaters with an operator tag. ``members`` (the
     allowlist entries, upper case) is replaced by the engine as it rereads them.
     Key-ups come from a ``KeyTracker`` of its own, so they're counted whether
-    or not Last heard is on.
+    or not Last heard is on. ``isp``, when given, names each new session's ISP.
     """
 
-    def __init__(self, store: SessionStore, watched: Sequence[str], hubs: Sequence[str], partners: Iterable[str]):
+    def __init__(
+        self, store: SessionStore, watched: Sequence[str], hubs: Sequence[str], partners: Iterable[str],
+        isp: IspSource | None = None,
+    ):
         self.store = store
+        self.isp = isp
         self.watched = list(watched)
         self.hubs = set(hubs)
         self.partners = set(partners)
@@ -351,10 +395,20 @@ class SessionTracker:
             return None
         cls = classify(node, remote, self.watched, self.partners, self.members)
         session_id = self.store.insert(
-            node, remote, str(conn.get("desc") or ""), conn.get("ip"), cls, str(conn.get("direction") or ""), connected, now
+            node, remote, str(conn.get("desc") or ""), conn.get("ip"), cls, str(conn.get("direction") or ""), connected, now,
+            self._isp(conn.get("ip")),
         )
         self.open[(node, remote)] = {"id": session_id, "seen": now, "up_for": up_for}
         return {"id": session_id, "node": node, "remote": remote, "class": cls, "connected": connected}
+
+    def _isp(self, ip: str | None) -> str:
+        if self.isp is None or not ip:
+            return ""
+        try:
+            return self.isp.lookup(ip)
+        except Exception as exc:  # noqa: BLE001 - a lookup must never cost the session
+            log.warning("connection history: ISP lookup failed: %s", exc)
+            return ""
 
     def _close(self, key: tuple[str, str]) -> None:
         session = self.open.pop(key)

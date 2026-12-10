@@ -5,6 +5,7 @@ Maintainer: Jory A. Pratt <geekypenguin@gmail.com>
 Build-Depends: debhelper-compat (= 13),
                python3 (>= 3.11),
                python3-aiohttp,
+               python3-maxminddb,
                python3-yaml
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
@@ -20,6 +21,7 @@ Depends: ${misc:Depends},
          sudo,
          apache2 (>= 2.4.47)
 Recommends: asl3-asterisk,
+            python3-maxminddb,
             sox,
             libsox-fmt-mp3
 Suggests: asl3-tts,

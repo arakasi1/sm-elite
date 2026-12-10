@@ -16,6 +16,8 @@ override_dh_install:
 override_dh_installsystemd:
 	dh_installsystemd
 	dh_installsystemd --name=sm-elite-node-status
+	# Fork feature (ISP lookup): it downloads from the internet, so it stays off until enabled.
+	dh_installsystemd --name=sm-elite-isp-update --no-enable --no-start
 
 execute_after_dh_install:
 	install -D -m 0644 deploy/apache-sm-elite.conf $(PKG)/etc/apache2/conf-available/sm-elite.conf
@@ -24,4 +26,5 @@ execute_after_dh_install:
 
 execute_after_dh_fixperms:
 	chmod 0440 $(PKG)/etc/sudoers.d/sm-elite
-	chmod 0755 $(PKG)/usr/lib/sm-elite/smelite-admin $(PKG)/usr/lib/sm-elite/ast_node_status_update.py
+	chmod 0755 $(PKG)/usr/lib/sm-elite/smelite-admin $(PKG)/usr/lib/sm-elite/ast_node_status_update.py \
+		$(PKG)/usr/lib/sm-elite/isp_update.py

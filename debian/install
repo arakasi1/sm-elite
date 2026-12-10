@@ -3,6 +3,7 @@ web usr/share/sm-elite
 deploy/setup_config.py usr/share/sm-elite
 deploy/smelite-admin usr/lib/sm-elite
 deploy/ast_node_status_update.py usr/lib/sm-elite
+deploy/isp_update.py usr/lib/sm-elite
 config/commands.ini usr/share/sm-elite/examples
 config/asdb.txt usr/share/sm-elite/examples
 config/favorites.ini usr/share/sm-elite/examples

@@ -33,6 +33,7 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
 from .totals import DailyTotals, TotalsStore, zone
+from .isp import IspLookup
 from .sessions import CLASS_METRICS, SessionStore, SessionTracker, parse_allowlist
 from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
@@ -587,7 +588,9 @@ class Engine:
         if store is None:
             return None
         partners = {node for node, info in self.network.repeaters.items() if info.operator}
-        return SessionTracker(store, self.settings.display_order(), self.network.hubs, partners)
+        return SessionTracker(
+            store, self.settings.display_order(), self.network.hubs, partners, isp=IspLookup(self.settings.isp_database)
+        )
 
     def _track_sessions(self, snapshot: dict) -> None:
         if self.sessions is None:

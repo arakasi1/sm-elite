@@ -2,8 +2,12 @@
 
 import csv
 import io
+import json
+import sqlite3
+import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -223,6 +227,78 @@ class SessionTrackerTests(TrackerCase):
         })
 
 
+class FakeIsp:
+    """An ISP database (smelite.isp.IspLookup) with fixed answers, counting lookups."""
+
+    def __init__(self, names=None, present=True):
+        self.names = names or {}
+        self.present = present
+        self.asked = []
+
+    def available(self):
+        return self.present
+
+    def lookup(self, ip):
+        self.asked.append(ip)
+        return self.names.get(ip, "") if self.present else ""
+
+
+class IspTests(TrackerCase):
+    """Fork feature (ISP lookup): looked up once when a session starts, and kept with it."""
+
+    def test_the_isp_is_looked_up_once_when_a_session_starts(self):
+        isp = FakeIsp({"203.0.113.9": "Example Telecom"})
+        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=isp)
+        tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05", ip="203.0.113.9")), 1000.0)
+        tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:15", ip="203.0.113.9")), 1010.0)
+        tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:25", ip="203.0.113.9")), 1020.0)
+        [row] = self.rows()
+        self.assertEqual(row["isp"], "Example Telecom")
+        self.assertEqual(isp.asked, ["203.0.113.9"])
+
+    def test_no_database_leaves_the_isp_blank(self):
+        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=FakeIsp(present=False))
+        tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05", ip="203.0.113.9"), conn(APP, "00:00:05", ip=None)), 1000.0)
+        self.assertEqual([row["isp"] for row in self.rows()], ["", ""])
+        self.tracker().observe(snap(EVENT, conn("1983", "00:00:05")), 1000.0)
+        self.assertEqual({row["isp"] for row in self.rows()}, {""})
+
+    def test_a_lookup_that_fails_still_records_the_session(self):
+        class Broken(FakeIsp):
+            def lookup(self, ip):
+                raise RuntimeError("damaged")
+
+        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=Broken())
+        with self.assertLogs("smelite.sessions", "WARNING"):
+            tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05")), 1000.0)
+        [row] = self.rows()
+        self.assertEqual((row["remote"], row["isp"]), (OUTSIDE, ""))
+
+    def test_sessions_saved_before_the_isp_column_existed_read_blank(self):
+        self.store.close()
+        self.path.unlink()
+        db = sqlite3.connect(self.path)
+        db.execute(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, node TEXT NOT NULL, remote TEXT NOT NULL,"
+            " desc TEXT NOT NULL DEFAULT '', ip TEXT, class TEXT NOT NULL DEFAULT 'guest',"
+            " direction TEXT NOT NULL DEFAULT '', connected REAL NOT NULL, disconnected REAL,"
+            " last_seen REAL NOT NULL, keyups INTEGER NOT NULL DEFAULT 0, talk_seconds REAL NOT NULL DEFAULT 0)"
+        )
+        db.execute("INSERT INTO sessions (node, remote, ip, connected, last_seen) VALUES ('1993', '1981', '192.0.2.7', 1, 2)")
+        db.commit()
+        db.close()
+        self.store = SessionStore(self.path)
+        [row] = self.rows()
+        self.assertEqual((row["remote"], row["ip"], row["isp"]), (OUTSIDE, "192.0.2.7", ""))
+        # Running the schema step again (as a settings restore does) is harmless.
+        self.store._init()
+        isp = FakeIsp({"203.0.113.9": "Example Telecom"})
+        SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=isp).observe(
+            snap(EVENT, conn("1983", "00:00:05", ip="203.0.113.9")), 1000.0
+        )
+        self.assertEqual({row["remote"]: row["isp"] for row in self.rows()}, {OUTSIDE: "", "1983": "Example Telecom"})
+
+
 class ClassTests(unittest.TestCase):
     def test_class_from_an_allowlist_listing(self):
         raw = "\n".join([
@@ -259,6 +335,14 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(settings.sessions_enabled)
         self.assertEqual(settings.sessions_days, 30)
         self.assertEqual(Settings().sessions_days, 90)
+
+    def test_the_isp_database_is_in_the_data_folder_unless_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "smelite.ini"
+            path.write_text("[server]\ndata_dir = state\n", encoding="utf-8")
+            self.assertEqual(load_settings(path).isp_database, (Path(tmp) / "state" / "dbip-asn-lite.mmdb").resolve())
+            path.write_text("[sessions]\nisp_database = /srv/geo/asn.mmdb\n", encoding="utf-8")
+            self.assertEqual(load_settings(path).isp_database, Path("/srv/geo/asn.mmdb"))
 
 
 class TotalsTests(unittest.TestCase):
@@ -315,6 +399,24 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         # The next poll sees the same links: nothing new.
         await engine._poll_group(["1998"], set())
         self.assertEqual(len(self.sessions.find()), 3)
+
+    async def test_sessions_get_their_isp_from_the_database_file(self):
+        path = self.data / "dbip-asn-lite.mmdb"
+        path.write_bytes(b"fixture")
+        module = types.ModuleType("maxminddb")
+        names = {"192.0.2.10": {"autonomous_system_organization": "Example Telecom"}}
+        module.open_database = lambda name: SimpleNamespace(get=names.get, close=lambda: None)
+        with mock.patch.dict(sys.modules, {"maxminddb": module}):
+            engine = self.engine(sessions_enabled=True, isp_database=path)
+            await engine._poll_group(["1998"], set())
+        found = {row["remote"]: row["isp"] for row in self.sessions.find()}
+        self.assertEqual(found, {"27339": "Example Telecom", "28404": "", "3000001": ""})
+
+    async def test_without_the_database_file_isps_are_blank(self):
+        engine = self.engine(sessions_enabled=True, isp_database=self.data / "missing.mmdb")
+        await engine._poll_group(["1998"], set())
+        self.assertEqual({row["isp"] for row in self.sessions.find()}, {""})
+        self.assertFalse(engine.sessions.isp.available())
 
     async def test_nothing_is_recorded_when_off(self):
         engine = self.engine()
@@ -387,12 +489,15 @@ class SnapshotPrivacyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SessionsApiTests(AioHTTPTestCase):
-    """GET /api/sessions and /api/sessions.csv: filters, CSV, and no IP below operator."""
+    """GET /api/sessions and /api/sessions.csv: filters, CSV, and no IP or ISP below operator."""
+
+    ISPS = {"198.51.100.30": "Example Telecom", "198.51.100.31": "Sample Cable", "198.51.100.32": "Demo Wireless"}
 
     async def get_application(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = SessionStore(Path(self.tmp.name) / "sessions.db")
-        tracker = SessionTracker(self.store, [HUB, EVENT, WEBB], [HUB, EVENT], set())
+        self.isp = FakeIsp(self.ISPS)
+        tracker = SessionTracker(self.store, [HUB, EVENT, WEBB], [HUB, EVENT], set(), isp=self.isp)
         tracker.members = {"1982"}
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:10:00", ip="198.51.100.30"), conn("1982", "00:05:00", ip="198.51.100.31")), NOW - 7200)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:11:40", ip="198.51.100.30")), NOW - 7100)
@@ -406,7 +511,8 @@ class SessionsApiTests(AioHTTPTestCase):
         @web.middleware
         async def role_user(request, handler):
             role = request.headers.get("X-Role")
-            request["user"] = User(name="someone", role=role, nodes=None) if role else None
+            nodes = tuple(request.headers["X-Nodes"].split(",")) if request.headers.get("X-Nodes") else None
+            request["user"] = User(name="someone", role=role, nodes=nodes) if role else None
             try:
                 return await handler(request)
             except ValueError as exc:  # as server.guard does
@@ -423,14 +529,16 @@ class SessionsApiTests(AioHTTPTestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    async def get(self, query="", role=None, path="/api/sessions"):
+    async def get(self, query="", role=None, path="/api/sessions", nodes=None):
         headers = {"X-Role": role} if role else {}
+        if nodes:
+            headers["X-Nodes"] = ",".join(nodes)
         with mock.patch("time.time", return_value=NOW):
             response = await self.client.get(f"{path}?{query}", headers=headers)
         return response
 
-    async def items(self, query="", role=None):
-        response = await self.get(query, role)
+    async def items(self, query="", role=None, nodes=None):
+        response = await self.get(query, role, nodes=nodes)
         self.assertEqual(response.status, 200)
         return (await response.json())["items"]
 
@@ -484,6 +592,76 @@ class SessionsApiTests(AioHTTPTestCase):
         self.assertIn("ip", rows[0])
         self.assertIn("198.51.100.30", [row[rows[0].index("ip")] for row in rows[1:]])
         self.assertIn("Active", [row[rows[0].index("disconnected")] for row in rows[1:]])
+
+    # Fork feature (ISP lookup).
+
+    async def test_viewers_and_visitors_get_no_isp_field(self):
+        for role in (None, "viewer"):
+            for path in ("/api/sessions", "/api/sessions.csv"):
+                text = await (await self.get("", role, path=path)).text()
+                self.assertNotIn("isp", text.lower(), (role, path))
+                for name in self.ISPS.values():
+                    self.assertNotIn(name, text)
+
+    async def test_operators_and_admins_get_the_isp(self):
+        for role in ("operator", "admin"):
+            response = await self.get("", role)
+            data = await response.json()
+            self.assertTrue(data["isp"])
+            found = {item["remote"]: item["isp"] for item in data["items"]}
+            self.assertEqual(found, {OUTSIDE: "Example Telecom", "1982": "Sample Cable", "1983": "Demo Wireless"})
+
+    async def test_the_page_is_told_when_there_is_no_isp_database(self):
+        self.isp.present = False
+        self.assertFalse((await (await self.get("", "operator")).json())["isp"])
+        self.engine.sessions.isp = None
+        self.assertFalse((await (await self.get("", "operator")).json())["isp"])
+
+    async def test_viewers_cannot_search_by_isp(self):
+        self.assertEqual(await self.items("q=telecom", "viewer"), [])
+        self.assertEqual(await self.items("q=telecom"), [])
+        self.assertEqual([item["remote"] for item in await self.items("q=telecom", "operator")], [OUTSIDE])
+
+    async def test_csv_has_the_isp_for_operators(self):
+        rows = list(csv.reader(io.StringIO(await (await self.get("", "operator", path="/api/sessions.csv")).text())))
+        self.assertEqual(rows[0][-2:], ["ip", "isp"])
+        found = {row[rows[0].index("node")]: row[rows[0].index("isp")] for row in rows[1:]}
+        self.assertEqual(found, {OUTSIDE: "Example Telecom", "1982": "Sample Cable", "1983": "Demo Wireless"})
+
+    # An operator limited to some nodes sees addresses and ISPs on those nodes' sessions only.
+
+    async def test_a_node_limited_operator_gets_private_fields_on_their_nodes_only(self):
+        data = await (await self.get("", "operator", nodes=[EVENT])).json()
+        self.assertTrue(data["private"])
+        by_remote = {item["remote"]: item for item in data["items"]}
+        self.assertEqual((by_remote["1983"]["ip"], by_remote["1983"]["isp"]), ("198.51.100.32", "Demo Wireless"))
+        for remote in (OUTSIDE, "1982"):
+            self.assertNotIn("ip", by_remote[remote])
+            self.assertNotIn("isp", by_remote[remote])
+        text = json.dumps(data)
+        for hidden in ("198.51.100.30", "198.51.100.31", "Example Telecom", "Sample Cable"):
+            self.assertNotIn(hidden, text)
+
+    async def test_a_node_limited_operator_cannot_search_other_nodes_by_address_or_isp(self):
+        for query in ("q=198.51.100.30", "q=telecom", "q=198.51.100"):
+            found = [item["remote"] for item in await self.items(query, "operator", nodes=[EVENT])]
+            self.assertEqual(found, ["1983"] if query == "q=198.51.100" else [], query)
+        self.assertEqual([item["remote"] for item in await self.items("q=wireless", "operator", nodes=[EVENT])], ["1983"])
+        # Searching by the fields everyone sees still finds other nodes' sessions.
+        self.assertEqual([item["remote"] for item in await self.items(f"q={OUTSIDE}", "operator", nodes=[EVENT])], [OUTSIDE])
+
+    async def test_a_node_limited_operators_csv_blanks_other_nodes_private_fields(self):
+        response = await self.get("", "operator", path="/api/sessions.csv", nodes=[EVENT])
+        text = await response.text()
+        rows = list(csv.reader(io.StringIO(text)))
+        self.assertEqual(rows[0][-2:], ["ip", "isp"])
+        found = {row[rows[0].index("node")]: (row[rows[0].index("ip")], row[rows[0].index("isp")]) for row in rows[1:]}
+        self.assertEqual(found, {OUTSIDE: ("", ""), "1982": ("", ""), "1983": ("198.51.100.32", "Demo Wireless")})
+        self.assertNotIn("198.51.100.30", text)
+
+    async def test_an_admin_limited_to_nodes_still_sees_every_row(self):
+        found = {item["remote"]: item.get("ip") for item in await self.items("", "admin", nodes=[EVENT])}
+        self.assertEqual(found, {OUTSIDE: "198.51.100.30", "1982": "198.51.100.31", "1983": "198.51.100.32"})
 
     async def test_off_says_so(self):
         self.engine.sessions = None

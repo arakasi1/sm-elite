@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .isp import DEFAULT_NAME as ISP_DATABASE
 from .stats import STATS_MAX_GAP, STATS_MIN_GAP
 
 log = logging.getLogger("smelite")
@@ -114,6 +115,8 @@ class Settings:
     # Fork feature (connection history): off, since it stores visitors' IP addresses.
     sessions_enabled: bool = False
     sessions_days: int = 90
+    # Fork feature (ISP lookup): DB-IP's IP to ASN Lite file; sessions get an ISP only while it exists.
+    isp_database: Path = Path("data") / ISP_DATABASE
     admin_enabled: bool = False
     admin_config_dir: Path = Path("/etc/asterisk")
     admin_log_file: Path = Path("/var/log/asterisk/messages.log")
@@ -364,6 +367,8 @@ def load_settings(path: Path) -> Settings:
     sessions = parser["sessions"] if parser.has_section("sessions") else {}
     settings.sessions_enabled = sessions.get("enabled", "no").strip().lower() in {"yes", "true", "1"}
     settings.sessions_days = max(1, int(sessions.get("keep_days", settings.sessions_days)))
+    isp_database = sessions.get("isp_database", "").strip()
+    settings.isp_database = resolve(isp_database) if isp_database else settings.data_dir / ISP_DATABASE
 
     admin = parser["admin"] if parser.has_section("admin") else {}
     settings.admin_enabled = admin.get("enabled", "no").strip().lower() in {"yes", "true", "1"}
