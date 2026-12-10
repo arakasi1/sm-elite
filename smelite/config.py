@@ -116,6 +116,8 @@ class Settings:
     stats_page: str = "auto"
     # Fork feature (air time): how often each repeater's TX time is read from app_rpt.
     nodestat_seconds: float = 5.0
+    # Fork feature (QSOs): the quiet that ends a QSO on a hub.
+    qso_quiet_seconds: float = 300.0
     # Fork feature (connection history): off, since it stores visitors' IP addresses.
     sessions_enabled: bool = False
     sessions_days: int = 90
@@ -213,7 +215,7 @@ def _node_info(entry: configparser.SectionProxy) -> NodeInfo:
     )
 
 
-# Fork feature (air time): a positive number of seconds from [history]; else a warning and the default.
+# Fork feature (air time, QSOs): a positive number of seconds from [history]; else a warning and the default.
 def _seconds(history: configparser.SectionProxy | dict[str, str], key: str, default: float) -> float:
     try:
         value = float(history.get(key, default))
@@ -381,6 +383,8 @@ def load_settings(path: Path) -> Settings:
         log.warning("[history] timezone %r is not a known time zone; using the system's", timezone)
     # Fork feature (air time): seconds between NodeStat reads per repeater.
     settings.nodestat_seconds = _seconds(history, "nodestat_seconds", settings.nodestat_seconds)
+    # Fork feature (QSOs): seconds of quiet on a hub that end a QSO.
+    settings.qso_quiet_seconds = _seconds(history, "qso_quiet_seconds", settings.qso_quiet_seconds)
     stats_page = history.get("stats_page", settings.stats_page).strip().lower()
     if stats_page in {"auto", "yes", "no"}:
         settings.stats_page = stats_page

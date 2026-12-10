@@ -234,7 +234,7 @@ function renderHubRow(card, hub, conn) {
 
 // ---- Today's counters (fork feature: daily totals) ----
 
-// The websocket's today message: {day, nodes: {id: {keyups, kerchunks, talk_seconds, ...}}}.
+// The websocket's today message: {day, qso_quiet_seconds, nodes: {id: {keyups, kerchunks, talk_seconds, ...}}}.
 function onToday(today) {
   networkLive.today = today;
   for (const tile of $("strip").querySelectorAll(".tile")) paintTileCounts(tile);
@@ -250,8 +250,8 @@ function paintTileCounts(tile) {
   const line = tile.querySelector(".tile-counts");
   line.hidden = !counts;
   if (!counts) return;
-  line.textContent = `Today ${plural(counts.keyups, "key-up")} · ${plural(counts.kerchunks, "kerchunk")} · ${talkClock(counts.talk_seconds)} talk`;
-  line.title = "Since midnight: key-ups on its own receiver, the kerchunks among them, and how long they lasted";
+  line.textContent = `Today ${plural(overs(counts.keyups, counts.kerchunks), "over")} · ${plural(counts.kerchunks, "kerchunk")} · ${talkClock(counts.talk_seconds)} talk`;
+  line.title = "Since midnight: overs on its own receiver, kerchunks (very short transmissions) beside them, and how long its receiver was keyed";
 }
 
 function paintHubCounts(card) {
@@ -259,8 +259,22 @@ function paintHubCounts(card) {
   const line = card.querySelector(".hub-counts");
   line.hidden = !counts || counts.transmissions === undefined;
   if (line.hidden) return;
-  line.textContent = `Today ${plural(counts.transmissions, "transmission")} · ${talkClock(counts.transmission_seconds)} talk`;
-  line.title = "Since midnight: transmissions this hub heard directly, and how long they lasted";
+  const heard = overs(counts.transmissions, counts.transmission_kerchunks);
+  line.textContent = `Today ${plural(counts.qsos, "QSO")} · ${plural(heard, "over")} · ${talkClock(counts.transmission_seconds)} talk`;
+  line.title = `Since midnight: QSOs, the overs this hub heard directly, and how long its transmissions lasted. ${qsoNote(networkLive.today.qso_quiet_seconds)}.`;
+}
+
+// Overs are the key-ups that aren't kerchunks: a repeater's receiver key-ups less its kerchunks, or a hub's
+// transmissions heard directly less the kerchunks among them.
+function overs(keyups, kerchunks) {
+  return (Number(keyups) || 0) - (Number(kerchunks) || 0);
+}
+
+// What a QSO is, with the site's quiet (the server sends it wherever there are hubs).
+function qsoNote(quiet) {
+  const seconds = Math.round(Number(quiet));
+  const span = seconds % 60 ? plural(seconds, "second") : plural(seconds / 60, "minute");
+  return `A QSO is a stretch of traffic between ${span} of quiet, holding at least two overs`;
 }
 
 function plural(count, noun) {

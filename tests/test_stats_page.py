@@ -152,6 +152,20 @@ class PeriodTests(StatsApiCase):
         for query in ("period=fortnight", "day=yesterday", "day=2026-12-11", "day=2026-13-01", "day=0001-01-01"):
             await self.get(query, status=400)
 
+    async def test_qsos_per_hub_by_day_against_last_week(self):
+        # Fork feature (QSOs): two overs make a QSO; last Tuesday had one, this Monday and Tuesday one each.
+        for day in ("2026-12-01", "2026-12-07", "2026-12-08"):
+            first = keyup(RIDGE, day, 5.0)
+            answer = {**first, "started": first["started"] + 30, "ended": first["ended"] + 30}
+            self.engine.daily.count([], [{**item, "hubs": [HUB], "kerchunk": False} for item in (first, answer)])
+        body = await self.get("period=week")
+        current, previous = body["current"], body["previous"]
+        self.assertEqual([period["nodes"][HUB]["qsos"] for period in current["periods"]], [1, 1, 0, 0])
+        self.assertEqual((current["total"][HUB]["qsos"], previous["total"][HUB]["qsos"]), (2, 1))
+        self.assertEqual((current["total"][HUB]["qso_seconds"], current["total"][HUB]["qso_longest_seconds"]), (70.0, 35.0))
+        self.assertEqual(current["total"][RIDGE]["qsos"], 2)
+        self.assertEqual(body["qso_quiet_seconds"], 300)
+
 
 class SessionStatsTests(StatsApiCase):
     """Sessions by class from the daily totals, and the busiest outside talkers from connection history."""
@@ -271,6 +285,9 @@ class StockStatsTests(StatsApiCase):
         body = await self.get("period=week")
         self.assertEqual(body["current"]["total"]["1999"]["keyups"], 1)
         self.assertNotIn("transmissions", body["current"]["total"]["1998"])
+        # Fork feature (QSOs): they need hubs, so a site without roles gets none.
+        self.assertNotIn("qso_quiet_seconds", body)
+        self.assertNotIn("qsos", body["current"]["total"]["1999"])
         self.assertEqual(list(body["talkers"]["nodes"]), ["1998", "1999"])
         self.assertEqual([item["remote"] for item in body["talkers"]["nodes"]["1998"]], ["27339"])
 

@@ -4,7 +4,8 @@ Last heard keeps key-ups for ``keep_days``; these totals outlive them. Every
 node gets its own receiver's key-ups, kerchunks and talk time, and its
 transmitter's on-air time. With node roles, each hub also gets the
 transmissions it heard directly, their length, and how many outside nodes
-talked. A key-up belongs wholly to the day it started; transmitter time is
+talked, and its QSOs (``qsos.py``), with each repeater counting the QSOs it
+took part in. A key-up belongs wholly to the day it started; transmitter time is
 counted as it happens. Days run midnight to midnight in ``[history] timezone``
 (blank: the system's zone).
 
@@ -28,15 +29,24 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .airtime import Reading, TxCounters, counted
 from .network import ECHO_SLACK, is_kerchunk, transmissions
+from .qsos import QSO_QUIET, QsoCounter
 from .store import SQLiteStore
 
 NODE_METRICS = ("keyups", "kerchunks", "talk_seconds", "tx_seconds")
-HUB_METRICS = ("transmissions", "transmission_seconds", "outside_talkers")
+HUB_METRICS = (
+    "transmissions", "transmission_seconds", "outside_talkers",
+    # QSOs: the kerchunks among the transmissions (overs are the rest), QSOs and their lengths.
+    "transmission_kerchunks", "qsos", "qso_seconds", "qso_longest_seconds",
+)
+# QSOs a repeater took part in. Only with hubs, so sites without them see no new key.
+REPEATER_METRICS = ("qsos",)
 # Fork feature (connection history): sessions per class, on the node they're on, by the day they connected.
 SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_member", "sessions_visitor")
-COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", *SESSION_METRICS}
+COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", "transmission_kerchunks", "qsos", *SESSION_METRICS}
 # Distinct per day, so they can't be summed over days; ranges give the busiest day.
 PEAKS = {"outside_talkers"}
+# The longest of any day, under its own name.
+LONGEST = {"qso_longest_seconds"}
 PERIODS = ("day", "week", "month", "year")
 MAX_RANGE_DAYS = 3660
 # The rebuild recomputes the rest from Last heard; transmitter time and session counts live only here.
@@ -184,6 +194,7 @@ class DailyTotals:
         kerchunk_seconds: float,
         repeaters: Sequence[str] | None = None,
         air_nodes: Sequence[str] = (),
+        qso_quiet: float = QSO_QUIET,
     ):
         self.store = store
         self.watched = list(watched)
@@ -204,6 +215,8 @@ class DailyTotals:
         self._readings_changed: set[str] = set()
         self._readings_forgotten: set[str] = set()
         self._load_readings()
+        self.qso_quiet = qso_quiet
+        self.qsos = QsoCounter(self.hubs, self.repeaters or (), qso_quiet, self.day)
 
     def _load_readings(self) -> None:
         """Take the saved readings as they are, dropping anything not yet saved."""
@@ -217,12 +230,16 @@ class DailyTotals:
 
     def count(self, finished: Iterable[Mapping[str, Any]], done: Iterable[Mapping[str, Any]]) -> bool:
         """Count key-ups that just ended (``Keyup.as_dict``) and transmissions just finished; True if any counted."""
+        done = list(done)
         amounts, talkers = self._tally(finished, done, self._talkers)
+        qsos, longest = self.qsos.add(done)
+        for key, amount in qsos.items():
+            amounts[key] += amount
         if amounts:
             self.store.add(amounts)
-        if talkers:
+        if talkers or longest:
             # Only recent days' talkers are held, so a day seen afresh never lowers its stored count.
-            self.store.raise_to(talkers)
+            self.store.raise_to({**talkers, **longest})
         return bool(amounts)
 
     def _tally(
@@ -250,6 +267,8 @@ class DailyTotals:
                     continue
                 amounts[(day, hub, "transmissions")] += 1
                 amounts[(day, hub, "transmission_seconds")] += float(item.get("seconds") or 0)
+                if item.get("kerchunk"):
+                    amounts[(day, hub, "transmission_kerchunks")] += 1
                 if outside is not None:
                     heard = seen.setdefault((day, hub), set())
                     heard.add(outside)
@@ -263,12 +282,23 @@ class DailyTotals:
         """
         day = self.day(now)
         start, end = day_bounds(day, self.tz)
-        rows = [row for row in history.between(self.watched, start - REBUILD_CONTEXT, end) if not row.get("live")]
+        # Fork feature (QSOs): back far enough to see whether the first traffic today goes on from yesterday's.
+        context = REBUILD_CONTEXT + self.qso_quiet
+        rows = [row for row in history.between(self.watched, start - context, end) if not row.get("live")]
         mine = [row for row in rows if row["started"] >= start]
-        found = [item for item in self._transmissions(rows, end) if item["started"] >= start]
+        merged = self._transmissions(rows, end)
+        found = [item for item in merged if item["started"] >= start]
         seen: dict[tuple[str, str], set[str]] = {}
         amounts, talkers = self._tally(mine, found, seen)
-        values = {(node, metric): value for (_day, node, metric), value in {**amounts, **talkers}.items()}
+        self.qsos = QsoCounter(self.hubs, self.repeaters or (), self.qso_quiet, self.day)
+        qsos, longest = self.qsos.add(merged)
+        for key, amount in qsos.items():
+            if key[0] == day:
+                amounts[key] += amount
+        longest = {key: value for key, value in longest.items() if key[0] == day}
+        # A stretch begun yesterday was counted then, as far as it went; it only holds off a new one now.
+        self.qsos.close_before(day)
+        values = {(node, metric): value for (_day, node, metric), value in {**amounts, **talkers, **longest}.items()}
         self.store.replace_day(day, values, keep=KEPT_ON_REBUILD)
         self._talkers = {key: heard for key, heard in self._talkers.items() if key[0] != day}
         self._talkers.update(seen)
@@ -371,9 +401,15 @@ class DailyTotals:
         return source
 
     def today(self, now: float) -> dict[str, Any]:
-        """Today's counters for every node: ``{"day", "nodes": {node: {metric: value}}}``."""
+        """Today's counters for every node: ``{"day", "nodes": {node: {metric: value}}}``.
+
+        With hubs, also ``qso_quiet_seconds``, so the page can say what a QSO is.
+        """
         day = self.day(now)
-        return {"day": day, "nodes": self._fill(self.store.rows(day, day))}
+        found = {"day": day, "nodes": self._fill(self.store.rows(day, day))}
+        if self.hubs:
+            found["qso_quiet_seconds"] = self.qso_quiet
+        return found
 
     def range(self, first: str, last: str, by: str = "day", nodes: Sequence[str] | None = None) -> dict[str, Any]:
         """Totals from ``first`` to ``last`` (ISO days, inclusive) in periods of a day, week, month or year.
@@ -413,6 +449,8 @@ class DailyTotals:
 
     def _blank(self, node: str, peak: bool = False) -> dict[str, float | int]:
         metrics = NODE_METRICS + (HUB_METRICS if node in self.hubs else ())
+        if self.hubs and self.repeaters is not None and node in self.repeaters:
+            metrics += REPEATER_METRICS
         return {(f"{metric}_peak" if peak and metric in PEAKS else metric): 0 for metric in metrics}
 
     def _fill(
@@ -426,6 +464,8 @@ class DailyTotals:
             if metric in PEAKS:
                 name = f"{metric}_peak" if peak else metric
                 found[node][name] = _value(metric, max(found[node].get(name, 0), value))
+            elif metric in LONGEST:
+                found[node][metric] = _value(metric, max(found[node].get(metric, 0), value))
             else:
                 found[node][metric] = _value(metric, found[node].get(metric, 0) + value)
         return found

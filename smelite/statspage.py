@@ -93,7 +93,10 @@ async def stats_page(request: web.Request) -> web.Response:
     by = BARS[period]
     current = daily.range(start.isoformat(), shown.isoformat(), by)
     previous = daily.range(before[0].isoformat(), before[1].isoformat(), by)
+    # Fork feature (QSOs): what ends a QSO, for the page to say; QSOs need hubs.
+    quiet = {"qso_quiet_seconds": daily.qso_quiet} if daily.hubs else {}
     return web.json_response({
+        **quiet,
         "enabled": True,
         "timezone": engine.settings.timezone or datetime.now().astimezone().tzname() or "",
         "today": today.isoformat(),

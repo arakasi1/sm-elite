@@ -343,6 +343,8 @@ class Engine:
             repeaters=list(self.network.repeaters) if self.network.active else None,
             # Fork feature (air time): repeaters' TX time comes from app_rpt.
             air_nodes=list(self.network.repeaters),
+            # Fork feature (QSOs).
+            qso_quiet=self.settings.qso_quiet_seconds,
         )
 
     async def start(self) -> None:

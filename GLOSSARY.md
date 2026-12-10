@@ -30,13 +30,19 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : A key-up on a watched node whose source is another watched node: the same audio relayed. Echoes are stored but never shown as their own row.
 
 **Key-up**
-: A user keying a repeater's receiver on RF, each one, including those app_rpt's kerchunk filter holds back. IDs, telemetry and network audio are not key-ups. SM-Elite sees one only if a poll lands while it lasts, so key-ups shorter than a poll can be missed.
+: A user keying a repeater's receiver on RF, each one, including those app_rpt's kerchunk filter holds back. IDs, telemetry and network audio are not key-ups. SM-Elite sees one only if a poll lands while it lasts, so key-ups shorter than a poll can be missed. Key-ups are the underlying count (`keyups` in the daily totals); the page shows them split into overs and kerchunks.
 
 **TX key-up**
 : The transmitter keying, for any reason: local repeat, link audio, IDs, telemetry. app_rpt's `KeyupsToday` counts these, so SM-Elite doesn't show it as key-ups.
 
 **Kerchunk**
 : An RF key-up on a repeater shorter than the kerchunk threshold (1.5 s by default). Counted and tagged, not dropped. Not app_rpt's "kerchunks" (`KerchunksToday`), which counts local overs of any length that reach a courtesy tone.
+
+**Over**
+: A real transmission: a key-up that isn't a kerchunk. A repeater's overs are its key-ups less its kerchunks ("37 overs · 10 kerchunks"). A hub's overs are the transmissions it heard directly less the kerchunks among them, so an outside talker's transmission on the hub is an over too.
+
+**QSO**
+: A stretch of traffic on a hub with at least `qso_quiet_seconds` of quiet (5 minutes by default) on either side, holding at least two overs. A transmission that starts that long after the hub's previous one ended begins a new stretch; kerchunks keep a stretch going but aren't overs. One over and then quiet is a call nobody answered, not a QSO. Counted per hub, on the day it started. A repeater took part in a QSO when one of its overs is in it. On RF nobody can tell who talked, so a QSO says that a conversation happened, not who was in it.
 
 **Visitor**
 : The session class for everyone who is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
@@ -51,7 +57,7 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : Put a repeater or a partner hub into a hub (or onto an outside node), replacing its current hub link: connect the new one, confirm it, then drop the old one.
 
 **Talk time / Air time**
-: Talk time is how long a repeater's receiver was keyed by RF. Air time (also TX time) is how long it transmitted for any reason, network audio and IDs included; on repeaters it is app_rpt's own `TxTimeToday`.
+: Talk time is how long a repeater's receiver was keyed by RF (on a hub, how long the transmissions it heard directly lasted). Air time (also TX time; the page says air time) is how long it transmitted for any reason, network audio and IDs included; on repeaters it is app_rpt's own `TxTimeToday`.
 
 **Exclusive**
 : A repeater and partner hub setting (`exclusive = yes`, the default): the node sits in at most one hub, so Move replaces its link. With `no` it may sit in several hubs, and Move adds one.
