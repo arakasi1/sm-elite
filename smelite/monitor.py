@@ -32,6 +32,7 @@ from .auth import AuthStore
 from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
+from .totals import DailyTotals, TotalsStore, zone
 from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
 from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
@@ -51,6 +52,8 @@ HEARD_CONTEXT = 300.0
 HEARD_ROW_BUDGET = 6000
 HEARD_PASSES = 3
 REPEATER_POLL = 0.4
+# Fork feature (daily totals): how often measured transmitter time is saved.
+TOTALS_FLUSH = 60.0
 
 
 class Hub:
@@ -67,6 +70,7 @@ class Hub:
         self.live_heard: list[dict] = []
         self.network: dict | None = None
         self.network_view: dict | None = None
+        self.today: dict | None = None
 
     def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
@@ -147,6 +151,13 @@ class Hub:
         self.network_view = view
         await self.publish({"type": "network_view", "data": view})
 
+    async def publish_today(self, payload: dict) -> None:
+        """Fork feature (daily totals): today's counters for every node, on change only."""
+        if payload == self.today:
+            return
+        self.today = payload
+        await self.publish({"type": "today", "data": payload})
+
     async def replay(self, ws: Any) -> None:
         nodes = self.clients.get(ws, set())
         messages = []
@@ -154,6 +165,8 @@ class Hub:
             messages.append({"type": "network", "data": self.network})
         if self.network_view is not None:
             messages.append({"type": "network_view", "data": self.network_view})
+        if self.today is not None:
+            messages.append({"type": "today", "data": self.today})
         heard = _heard_for(nodes, [], self.live_heard)
         if heard["live"]:
             messages.append(heard)
@@ -220,6 +233,8 @@ class Engine:
         history: HistoryStore | None = None,
         actions: ActionLog | None = None,
         schedule: ScheduleStore | None = None,
+        # Fork feature (daily totals): its store.
+        totals: TotalsStore | None = None,
     ):
         self.settings = settings
         self.auth = auth
@@ -233,6 +248,10 @@ class Engine:
         self._heard_recent: list[dict] = []
         self.network = NetworkTracker({node: settings.node_info(node) for node in settings.monitored_ids()})
         self._pruned_at = 0.0
+        # Fork feature (daily totals): counts per day, kept forever.
+        self.totals = totals
+        self.daily = self._daily(totals)
+        self._flushed_at = 0.0
         self.admin = AdminTools(
             settings.admin_enabled or settings.demo,
             settings.admin_config_dir,
@@ -272,7 +291,23 @@ class Engine:
             rows = {**demo.directory(self.settings.monitored_ids()), **rows}
         return describe_node(node, rows, self.settings.overrides, names)
 
+    def _daily(self, store: TotalsStore | None) -> DailyTotals | None:
+        """Fork feature (daily totals): the counter, in the configured time zone."""
+        if store is None:
+            return None
+        try:
+            tz = zone(self.settings.timezone)
+        except ValueError as exc:
+            log.warning("daily totals: %s; using the system's time zone", exc)
+            tz = None
+        return DailyTotals(
+            store, self.settings.display_order(), self.network.hubs, tz, self.settings.kerchunk_seconds,
+            repeaters=list(self.network.repeaters) if self.network.active else None,
+        )
+
     async def start(self) -> None:
+        # Fork feature (daily totals): recount today from Last heard.
+        await self.rebuild_totals()
         timeout = aiohttp.ClientTimeout(total=20)
         self.http = aiohttp.ClientSession(timeout=timeout)
         if self.settings.demo:
@@ -311,8 +346,14 @@ class Engine:
         await self.pool.close()
         if self.http is not None:
             await self.http.close()
+        # Fork feature (daily totals): save the TX time measured so far.
+        if self.daily is not None:
+            await self._flush_totals(force=True)
         if self.history is not None:
             self.history.close()
+        # Fork feature (daily totals).
+        if self.totals is not None:
+            self.totals.close()
         if self.actions is not None:
             self.actions.close()
         if self.schedule is not None:
@@ -355,6 +396,8 @@ class Engine:
                     for group in groups:
                         group_tasks.create_task(self._poll_group_guarded(group, watched))
                 self._prune()
+                # Fork feature (daily totals): save TX time once a minute.
+                await self._flush_totals()
             except Exception:
                 log.exception("poll: cycle failed; retrying in %.0f seconds", LOOP_RETRY)
                 interval = LOOP_RETRY
@@ -414,6 +457,9 @@ class Engine:
             return
         now = time.time()
         finished, changed = self.keys.observe(snapshot, now)
+        # Fork feature (daily totals): TX time from every poll.
+        if self.daily is not None:
+            self.daily.observe_tx(snapshot, now)
         if not changed:
             return
         # Fork feature (last heard by origin): the stored ids, to publish whole transmissions.
@@ -428,6 +474,8 @@ class Engine:
         merged = self._transmissions([*self._heard_recent, *self._live_rows(now)], now)
         done = [item for item in merged if item["id"] is not None and item["id"] in stored]
         await self.hub.publish_heard(done, [item for item in merged if item["live"]])
+        if self.daily is not None:
+            await self._count_totals([keyup.as_dict(now) for keyup in finished if keyup.id in stored], done, now)
 
     def _live_rows(self, now: float) -> list[dict]:
         return [keyup.as_dict(now) for keyup in self.keys.open.values()]
@@ -441,6 +489,52 @@ class Engine:
             kerchunk_seconds=self.settings.kerchunk_seconds,
             repeaters=list(self.network.repeaters) if self.network.active else None,
         )
+
+    # Fork feature (daily totals): count what Last heard stores; pages with roles get today's counters.
+
+    async def _count_totals(self, finished: list[dict], done: list[dict], now: float) -> None:
+        try:
+            counted = self.daily.count(finished, done)
+        except sqlite3.Error as exc:
+            log.warning("daily totals: could not count key-ups: %s", exc)
+            return
+        if counted:
+            await self._publish_today(now)
+
+    async def _flush_totals(self, force: bool = False) -> None:
+        """Save transmitter time now and then, and move pages to a new day at midnight."""
+        now = time.time()
+        if self.daily is None or (not force and now - self._flushed_at < TOTALS_FLUSH):
+            return
+        self._flushed_at = now
+        try:
+            self.daily.flush(now)
+        except sqlite3.Error as exc:
+            log.warning("daily totals: could not save transmitter time: %s", exc)
+            return
+        await self._publish_today(now)
+
+    async def rebuild_totals(self) -> None:
+        """Recount today from Last heard: at startup, and after a settings restore."""
+        if self.daily is None or not self._recording():
+            return
+        try:
+            self.daily.rebuild(self.history, time.time())
+        except sqlite3.Error as exc:
+            log.warning("daily totals: could not recount today: %s", exc)
+            return
+        await self._publish_today(time.time())
+
+    async def _publish_today(self, now: float) -> None:
+        # The counters show only in the hub layout, so pages without roles get no new message.
+        if not self.network.active:
+            return
+        try:
+            payload = self.daily.today(now)
+        except sqlite3.Error as exc:
+            log.warning("daily totals: could not read today's counters: %s", exc)
+            return
+        await self.hub.publish_today(payload)
 
     def _prune(self) -> None:
         now = time.time()

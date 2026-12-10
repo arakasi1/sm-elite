@@ -16,6 +16,7 @@ from smelite.admin import AdminTools
 from smelite.auth import AuthStore
 from smelite.history import HistoryStore
 from smelite.schedule import Job, ScheduleStore
+from smelite.totals import TotalsStore
 from smelite.server import (
     account_password,
     settings_backup,
@@ -148,6 +149,7 @@ class EndpointTests(AioHTTPTestCase):
         conf.mkdir()
         (conf / "nodes.ini").write_text("[1998]\n")
         self.recorded = []
+        self.rebuilt = 0
         auth = AuthStore(root / "smelite.db")
         auth.create_user("ada", "long-password", "admin")
         auth.create_user("op", "long-password", "operator")
@@ -157,6 +159,8 @@ class EndpointTests(AioHTTPTestCase):
             schedule=ScheduleStore(root / "schedule.db"),
             history=HistoryStore(root / "history.db"),
             actions=ActionLog(root / "actions.db"),
+            totals=TotalsStore(root / "totals.db"),
+            rebuild_totals=self.rebuild_totals,
             admin=AdminTools(True, root, root / "messages", "", demo=True, smelite_dir=conf),
             login_failures={},
             record=lambda user, action, **fields: self.recorded.append((user, action, fields.get("detail", ""))),
@@ -174,9 +178,12 @@ class EndpointTests(AioHTTPTestCase):
 
     async def asyncTearDown(self):
         await super().asyncTearDown()
-        for store in (self.engine.auth, self.engine.schedule, self.engine.history, self.engine.actions):
+        for store in (self.engine.auth, self.engine.schedule, self.engine.history, self.engine.actions, self.engine.totals):
             store.close()
         self.tmp.cleanup()
+
+    async def rebuild_totals(self):
+        self.rebuilt += 1
 
     async def post(self, path, token, **kwargs):
         return await self.client.post(path, headers={"X-Token": token}, **kwargs)
@@ -257,6 +264,24 @@ class EndpointTests(AioHTTPTestCase):
         self.assertIsNone(self.engine.auth.user_for_token(self.ada))
         self.assertEqual(len(self.engine.schedule.jobs()), 1)
         self.assertEqual(self.recorded[-1][:2], ("ada", "restore settings backup"))
+
+    async def test_backup_and_restore_carry_the_daily_totals(self):
+        self.engine.totals.add({("2026-12-09", "1998", "keyups"): 14})
+        response = await self.post("/api/admin/settings-backup", self.ada, json={"password": "long-password"})
+        blob = await response.read()
+        self.engine.totals.add({("2026-12-09", "1998", "keyups"): 5, ("2026-12-10", "1998", "keyups"): 1})
+
+        form = FormData()
+        form.add_field("password", "long-password")
+        form.add_field("parts", "history")
+        form.add_field("file", blob, filename="backup.tar.gz")
+        result = await self.post("/api/admin/settings-restore", self.ada, data=form)
+        body = await result.json()
+        self.assertEqual(result.status, 200, body)
+        self.assertEqual(body["restored"], ["last heard, daily totals and the action log"])
+        self.assertEqual(self.engine.totals.rows("2026-01-01", "2026-12-31"), [("2026-12-09", "1998", "keyups", 14.0)])
+        # Today is recounted from the restored Last heard.
+        self.assertEqual(self.rebuilt, 1)
 
     async def test_restore_refuses_wrong_password_and_missing_parts(self):
         blob = backup.create(self.engine.settings.config_dir, {"smelite.db": self.engine.auth}, "0.0.1", "node-a")

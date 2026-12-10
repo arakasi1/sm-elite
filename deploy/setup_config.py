@@ -185,7 +185,7 @@ min_gap_seconds = 2.2
 
 [history]
 enabled = yes
-keep_days = 30
+keep_days = 90
 
 [admin]
 ; Reload/restart Asterisk, reboot, edit rpt/iax/extensions.conf.

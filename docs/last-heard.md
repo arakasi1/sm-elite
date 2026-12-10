@@ -1,6 +1,6 @@
 # Last heard
 
-Last heard lists who keyed up, where, and for how long. It needs `[history] enabled = yes` (the default); entries are kept for `keep_days` (default 30). Each browser picks how many rows it shows under **Settings**, then **Display**.
+Last heard lists who keyed up, where, and for how long. It needs `[history] enabled = yes` (the default); entries are kept for `keep_days` (default 90). Each browser picks how many rows it shows under **Settings**, then **Display**.
 
 ## One row per transmission
 
@@ -31,6 +31,38 @@ Every key-up is kept, however short. A key-up on a node's own receiver shorter t
 
 The local receiver has no timer in AllStar, so SM-Elite only sees it keyed at a poll. Nodes with `role = repeater` are polled every 0.4 s, the fastest SM-Elite polls, whatever their `pollinterval`. SM-Elite polls all its nodes in one cycle that runs as often as its fastest node needs, so while a repeater is polled, every node is polled every 0.4 s. Sites without repeaters keep their `pollinterval` (0.4 s at the fastest, 1 s by default).
 
+## Daily totals
+
+SM-Elite also counts what Last heard records, per day, in `totals.db` in the data folder. The counts are never pruned, so they outlive the entries in Last heard.
+
+| Count | For | Where it comes from |
+| --- | --- | --- |
+| `keyups` | every node | Key-ups on the node's own receiver |
+| `kerchunks` | every node (with roles, repeaters) | Those key-ups shorter than `kerchunk_seconds` (they are in `keyups` too), by the same rule as [Last heard](#kerchunks) |
+| `talk_seconds` | every node | The length of those key-ups: talk time |
+| `tx_seconds` | every node | How long the node's transmitter was keyed for any reason (repeating, network audio, IDs, telemetry): TX time |
+| `transmissions` | hubs | Transmissions the hub heard directly (see [one row per transmission](#one-row-per-transmission)), kerchunks included |
+| `transmission_seconds` | hubs | Their total length |
+| `outside_talkers` | hubs | How many different outside nodes started a transmission the hub heard that day (only the count is kept) |
+
+Hub counts need [node roles](configuration.md#node-roles-labels-and-operators); without them, each node gets its own counts and there are no hub counts.
+
+- **Days** run from midnight to midnight in `[history] timezone` (blank: the system's zone), and are 23 or 25 hours on daylight saving days. A key-up belongs wholly to the day it started, even if it ran past midnight. TX time is counted as it happens.
+- **TX time** is read from each poll, which says only whether the transmitter is keyed at that moment: time between two polls counts in full when both saw it keyed, and half when one did. It is saved once a minute. Polls more than 5 s apart (an unreadable node, a stalled poll) add nothing.
+- **Restarts:** at startup, today's counts are recounted from Last heard, so they are right after a restart or a crash; TX time is not in Last heard and keeps its saved value. Earlier days are never recounted.
+- With node roles, each repeater tile shows today's key-ups, kerchunks and talk time, and each hub card today's transmissions and talk time.
+
+To check the counts against app_rpt over a day, run `asterisk -rx "rpt stats 1990"` (with your node number) on the node shortly before midnight and compare it with the day's totals (`/api/totals?nodes=1990`). "TX time today" should be close to `tx_seconds`: both measure the transmitter. "Keyups today" counts the transmitter keying for any reason (network audio and IDs too), so it is higher than `keyups`, which counts only the node's own receiver. "Kerchunks today" uses app_rpt's own rule, not `kerchunk_seconds`. app_rpt resets its counts at midnight on the Asterisk host's clock, so set `timezone` to the same zone, or leave it blank on the same machine.
+
+| `[history]` key | Default | Meaning |
+| --- | --- | --- |
+| `timezone` | blank (the system's) | The time zone days run in, such as `America/Denver` |
+| `keep_days` | `90` | How long Last heard entries are kept; the totals are kept forever |
+
 ## API
 
 `GET /api/heard?nodes=1990,1993&limit=50` returns `{"enabled", "items", "live"}`. Each item is one transmission: the origin record's `id`, `node`, `source`, `desc`, `kind` (`local` or `link`), `started`, `ended`, `seconds` and `live`, plus `kerchunk`, `heard_on` (every watched node that heard it, origin first) and `hubs` (the hubs that heard it directly). `limit` counts transmissions. Add `kerchunks=no` to leave kerchunks out. One request reads a bounded number of stored records, so on a log that is nearly all kerchunks, `kerchunks=no` can return fewer than `limit`.
+
+`GET /api/totals?from=2026-11-01&to=2026-12-31&by=month&nodes=1990,1993` returns the daily totals summed over periods: `by` is `day` (the default), `week` (Monday to Sunday), `month` or `year`, and the first and last periods are cut to the range. `from` and `to` are days like `2026-12-09`, inclusive, at most 3660 days apart, and default to today; `nodes` defaults to every node. The reply is `{"enabled", "timezone", "today", "from", "to", "by", "periods": [{"start", "end", "nodes": {node: counts}}], "total": {node: counts}}`. Every node has the four node counts, and hubs the hub counts too, zero when nothing happened. `outside_talkers` is a count per day, so it can't be added up: a period gives its busiest day's count as `outside_talkers_peak`. With Last heard off, the reply is `{"enabled": false}`.
+
+With node roles, the websocket also sends `{"type": "today", "data": {"day", "nodes": {node: counts}}}` to every page when today's counts change (TX time at most once a minute) and at midnight, and on connecting.

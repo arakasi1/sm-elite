@@ -14,6 +14,7 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .stats import STATS_MAX_GAP, STATS_MIN_GAP
 
@@ -103,9 +104,11 @@ class Settings:
     stats_enabled: bool = True
     stats_gap: float = 2.2
     history_enabled: bool = True
-    history_days: int = 30
+    # Fork feature (daily totals): Last heard is kept 90 days, up from 30.
+    history_days: int = 90
     action_days: int = 90
     kerchunk_seconds: float = 1.5
+    timezone: str = ""
     admin_enabled: bool = False
     admin_config_dir: Path = Path("/etc/asterisk")
     admin_log_file: Path = Path("/var/log/asterisk/messages.log")
@@ -342,6 +345,14 @@ def load_settings(path: Path) -> Settings:
         settings.kerchunk_seconds = kerchunk
     else:
         log.warning("[history] kerchunk_seconds %r is not usable; using %.1f s", history.get("kerchunk_seconds"), settings.kerchunk_seconds)
+    # Fork feature (daily totals): the zone days run in; blank is the system's.
+    timezone = history.get("timezone", "").strip()
+    try:
+        if timezone:
+            ZoneInfo(timezone)
+        settings.timezone = timezone
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("[history] timezone %r is not a known time zone; using the system's", timezone)
 
     admin = parser["admin"] if parser.has_section("admin") else {}
     settings.admin_enabled = admin.get("enabled", "no").strip().lower() in {"yes", "true", "1"}

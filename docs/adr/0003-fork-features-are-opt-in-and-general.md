@@ -28,3 +28,4 @@ Two changes ship to every site as general fixes, by decision on 2026-12-09: the 
 These also reach every site, and are marked as general fixes on the Fork features page:
 
 - The action log upgrade (#34): results, logins, filters and CSV. It changes only the admin-only action log page.
+- Last heard keeps entries for 90 days by default instead of 30 (#30), as decided in spec #25. A site set up by an older package keeps the `keep_days = 30` written in its `smelite.ini`.

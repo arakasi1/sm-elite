@@ -32,13 +32,15 @@ MAX_MEMBERS = 200
 GROUPS = {
     "config": "Config files",
     "accounts": "Users, scheduled actions, and the site theme",
-    "history": "Last heard and the action log",
+    "history": "Last heard, daily totals and the action log",
 }
 DATABASES = {
     "smelite.db": "accounts",
     "schedule.db": "accounts",
     "history.db": "history",
     "actions.db": "history",
+    # Fork feature (daily totals).
+    "totals.db": "history",
 }
 
 

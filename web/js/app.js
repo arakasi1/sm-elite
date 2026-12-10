@@ -1579,6 +1579,8 @@ function connectSocket() {
       redrawNetwork();
     } else if (message.type === "network_view") {
       onNetworkView(message.data);
+    } else if (message.type === "today") {
+      onToday(message.data);
     }
   });
   socket.addEventListener("close", async () => {

@@ -134,7 +134,8 @@ class KeyTracker:
 class HistoryStore(SQLiteStore):
     tables = ("heard",)
 
-    def __init__(self, path: Path, keep_days: int = 30):
+    # Fork feature (daily totals): kept 90 days, up from 30.
+    def __init__(self, path: Path, keep_days: int = 90):
         self.keep_days = keep_days
         super().__init__(path)
 
@@ -184,6 +185,17 @@ class HistoryStore(SQLiteStore):
         rows = self._db.execute(
             f"SELECT * FROM heard WHERE node IN ({marks}) AND started >= ? ORDER BY started DESC LIMIT ?",
             (*nodes, started, limit),
+        ).fetchall()
+        return _keyups(rows)
+
+    def between(self, nodes: list[str], start: float, end: float) -> list[dict[str, Any]]:
+        """Every key-up on these nodes that started in [start, end), oldest first (for daily totals)."""
+        if not nodes:
+            return []
+        marks = ",".join("?" for _ in nodes)
+        rows = self._db.execute(
+            f"SELECT * FROM heard WHERE node IN ({marks}) AND started >= ? AND started < ? ORDER BY started",
+            (*nodes, start, end),
         ).fetchall()
         return _keyups(rows)
 

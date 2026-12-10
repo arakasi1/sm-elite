@@ -18,6 +18,7 @@ from .history import HistoryStore
 from .monitor import Engine
 from .schedule import ScheduleStore
 from .server import create_app
+from .totals import TotalsStore
 
 
 def config_path(explicit: str | None) -> Path:
@@ -69,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
     history = HistoryStore(settings.data_dir / "history.db", settings.history_days)
     actions = ActionLog(settings.data_dir / "actions.db", settings.action_days)
     schedule = ScheduleStore(settings.data_dir / "schedule.db")
-    engine = Engine(settings, auth, directory, history, actions, schedule)
+    # Fork feature (daily totals): its store.
+    totals = TotalsStore(settings.data_dir / "totals.db")
+    engine = Engine(settings, auth, directory, history, actions, schedule, totals)
     app = create_app(engine)
     web.run_app(
         app, host=settings.listen, port=settings.port,

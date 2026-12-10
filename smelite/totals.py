@@ -1,0 +1,358 @@
+"""Daily totals (fork feature): counts per node and per hub for each day, never pruned.
+
+Last heard keeps key-ups for ``keep_days``; these totals outlive them. Every
+node gets its own receiver's key-ups, kerchunks and talk time, and its
+transmitter's on-air time. With node roles, each hub also gets the
+transmissions it heard directly, their length, and how many outside nodes
+talked. A key-up belongs wholly to the day it started; transmitter time is
+counted as it happens. Days run midnight to midnight in ``[history] timezone``
+(blank: the system's zone).
+
+The ``daily`` table is one row per (day, node, metric), so later features add
+metrics (sessions by class) without a schema change.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .network import ECHO_SLACK, is_kerchunk, transmissions
+from .store import SQLiteStore
+
+NODE_METRICS = ("keyups", "kerchunks", "talk_seconds", "tx_seconds")
+HUB_METRICS = ("transmissions", "transmission_seconds", "outside_talkers")
+COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers"}
+# Distinct per day, so they can't be summed over days; ranges give the busiest day.
+PEAKS = {"outside_talkers"}
+PERIODS = ("day", "week", "month", "year")
+MAX_RANGE_DAYS = 3660
+# The rebuild recomputes the rest from Last heard; transmitter time lives only here.
+KEPT_ON_REBUILD = ("tx_seconds",)
+# Polls further apart than this say nothing about the transmitter in between.
+TX_GAP = 5.0
+# How far before midnight the rebuild reads, so echoes find origins that started just before.
+REBUILD_CONTEXT = 300.0
+
+
+def zone(name: str) -> tzinfo | None:
+    """The zone for day boundaries: None (the system's) for a blank name."""
+    name = name.strip()
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"unknown time zone {name!r}") from exc
+
+
+def day_of(when: float, tz: tzinfo | None) -> str:
+    """The ISO day (YYYY-MM-DD) an instant falls on."""
+    return datetime.fromtimestamp(when, tz).date().isoformat()
+
+
+def day_bounds(day: str, tz: tzinfo | None) -> tuple[float, float]:
+    """A day's first instant and the next day's, from the calendar (DST days are 23 or 25 hours)."""
+    first = date.fromisoformat(day)
+    following = first + timedelta(days=1)
+
+    def midnight(value: date) -> float:
+        return datetime(value.year, value.month, value.day, tzinfo=tz).timestamp()
+
+    return midnight(first), midnight(following)
+
+
+def _value(metric: str, value: float) -> float | int:
+    return int(round(value)) if metric in COUNTS else round(value, 1)
+
+
+class TotalsStore(SQLiteStore):
+    tables = ("daily",)
+
+    def _init(self) -> None:
+        self._db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS daily (
+                day TEXT NOT NULL,
+                node TEXT NOT NULL,
+                metric TEXT NOT NULL,
+                value REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, node, metric)
+            );
+            """
+        )
+        self._db.commit()
+
+    def add(self, amounts: Mapping[tuple[str, str, str], float]) -> None:
+        """Add to (day, node, metric) values."""
+        self._db.executemany(
+            "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (day, node, metric) DO UPDATE SET value = value + excluded.value",
+            [(*key, amount) for key, amount in amounts.items() if amount],
+        )
+        self._db.commit()
+
+    def raise_to(self, values: Mapping[tuple[str, str, str], float]) -> None:
+        """Set (day, node, metric) values that only grow, keeping a higher stored one."""
+        self._db.executemany(
+            "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (day, node, metric) DO UPDATE SET value = MAX(value, excluded.value)",
+            [(*key, value) for key, value in values.items()],
+        )
+        self._db.commit()
+
+    def replace_day(self, day: str, values: Mapping[tuple[str, str], float], keep: Sequence[str] = ()) -> None:
+        """Replace one day's values, except the metrics in ``keep``."""
+        marks = ",".join("?" for _ in keep) or "''"
+        with self._db:
+            self._db.execute(f"DELETE FROM daily WHERE day = ? AND metric NOT IN ({marks})", (day, *keep))
+            self._db.executemany(
+                "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)",
+                [(day, node, metric, value) for (node, metric), value in values.items() if value and metric not in keep],
+            )
+
+    def rows(self, first: str, last: str) -> list[tuple[str, str, str, float]]:
+        """Every (day, node, metric, value) from ``first`` to ``last`` inclusive."""
+        return [
+            (row["day"], row["node"], row["metric"], row["value"])
+            for row in self._db.execute(
+                "SELECT day, node, metric, value FROM daily WHERE day >= ? AND day <= ? ORDER BY day", (first, last)
+            )
+        ]
+
+
+class DailyTotals:
+    """Count finished key-ups and transmissions into ``TotalsStore``, by day.
+
+    ``watched`` is every node we watch, ``hubs`` the ones with ``role = hub``
+    (empty without roles, so no hub totals are kept), and ``repeaters`` the
+    ones whose key-ups can be kerchunks (None without roles: any node's).
+    """
+
+    def __init__(
+        self,
+        store: TotalsStore,
+        watched: Sequence[str],
+        hubs: Sequence[str],
+        tz: tzinfo | None,
+        kerchunk_seconds: float,
+        repeaters: Sequence[str] | None = None,
+    ):
+        self.store = store
+        self.watched = list(watched)
+        self.hubs = list(hubs)
+        self.tz = tz
+        self.kerchunk_seconds = kerchunk_seconds
+        self.repeaters = None if repeaters is None else list(repeaters)
+        # Outside nodes heard per (day, hub). Only counts are stored, never who talked.
+        self._talkers: dict[tuple[str, str], set[str]] = {}
+        self._tx_seen: dict[str, tuple[bool, float]] = {}
+        self._tx_pending: dict[tuple[str, str, str], float] = defaultdict(float)
+
+    def day(self, when: float) -> str:
+        """The day (``YYYY-MM-DD`` in the totals' zone) a moment falls on."""
+        return day_of(when, self.tz)
+
+    def count(self, finished: Iterable[Mapping[str, Any]], done: Iterable[Mapping[str, Any]]) -> bool:
+        """Count key-ups that just ended (``Keyup.as_dict``) and transmissions just finished; True if any counted."""
+        amounts, talkers = self._tally(finished, done, self._talkers)
+        if amounts:
+            self.store.add(amounts)
+        if talkers:
+            # Only recent days' talkers are held, so a day seen afresh never lowers its stored count.
+            self.store.raise_to(talkers)
+        return bool(amounts)
+
+    def _tally(
+        self,
+        finished: Iterable[Mapping[str, Any]],
+        done: Iterable[Mapping[str, Any]],
+        seen: dict[tuple[str, str], set[str]],
+    ) -> tuple[dict[tuple[str, str, str], float], dict[tuple[str, str, str], float]]:
+        """Amounts to add, and outside talker counts per (day, hub) after adding to ``seen``."""
+        amounts: dict[tuple[str, str, str], float] = defaultdict(float)
+        for row in finished:
+            if row.get("kind") != "local":
+                continue
+            key = (self.day(float(row["started"])), str(row["node"]))
+            amounts[(*key, "keyups")] += 1
+            amounts[(*key, "talk_seconds")] += float(row.get("seconds") or 0)
+            if is_kerchunk(row, self.kerchunk_seconds, self.repeaters):
+                amounts[(*key, "kerchunks")] += 1
+        talkers: dict[tuple[str, str, str], float] = {}
+        for item in done:
+            day = self.day(float(item["started"]))
+            outside = self._outside(item)
+            for hub in item.get("hubs") or ():
+                if hub not in self.hubs:
+                    continue
+                amounts[(day, hub, "transmissions")] += 1
+                amounts[(day, hub, "transmission_seconds")] += float(item.get("seconds") or 0)
+                if outside is not None:
+                    heard = seen.setdefault((day, hub), set())
+                    heard.add(outside)
+                    talkers[(day, hub, "outside_talkers")] = len(heard)
+        return amounts, talkers
+
+    def rebuild(self, history: Any, now: float) -> None:
+        """Recount today from the stored Last heard rows (``HistoryStore``), keeping transmitter time.
+
+        Past days are never recounted: their rows may already be pruned.
+        """
+        day = self.day(now)
+        start, end = day_bounds(day, self.tz)
+        rows = [row for row in history.between(self.watched, start - REBUILD_CONTEXT, end) if not row.get("live")]
+        mine = [row for row in rows if row["started"] >= start]
+        found = [item for item in self._transmissions(rows, end) if item["started"] >= start]
+        seen: dict[tuple[str, str], set[str]] = {}
+        amounts, talkers = self._tally(mine, found, seen)
+        values = {(node, metric): value for (_day, node, metric), value in {**amounts, **talkers}.items()}
+        self.store.replace_day(day, values, keep=KEPT_ON_REBUILD)
+        self._talkers = {key: heard for key, heard in self._talkers.items() if key[0] != day}
+        self._talkers.update(seen)
+
+    def _transmissions(self, rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+        """``network.transmissions`` over a whole day, a burst of overlapping key-ups at a time.
+
+        Echoes join an origin only when their spans overlap, so bursts separated
+        by quiet gaps merge alone; one merge over a busy day is quadratic.
+        """
+        found: list[dict[str, Any]] = []
+        burst: list[dict[str, Any]] = []
+        burst_end = 0.0
+        for row in sorted(rows, key=lambda item: item["started"]):
+            if burst and row["started"] > burst_end + 2 * ECHO_SLACK:
+                found += self._merge(burst, now)
+                burst = []
+            burst_end = max(burst_end, row["ended"]) if burst else row["ended"]
+            burst.append(row)
+        if burst:
+            found += self._merge(burst, now)
+        return found
+
+    def _merge(self, rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+        return transmissions(
+            rows, self.watched, self.hubs, now=now, kerchunk_seconds=self.kerchunk_seconds, repeaters=self.repeaters
+        )
+
+    def observe_tx(self, snapshot: Mapping[str, Any], now: float) -> None:
+        """Measure transmitter time from one poll; it is saved by ``flush``.
+
+        A poll only sees the transmitter's state, so time between two polls
+        counts in full when both saw it keyed and half when one did. Gaps over
+        TX_GAP (polling stalled, or the node was unreadable) count nothing.
+        """
+        node = str(snapshot.get("node"))
+        if not snapshot.get("online"):
+            self._tx_seen.pop(node, None)
+            return
+        keyed = bool(snapshot.get("tx_keyed"))
+        before = self._tx_seen.get(node)
+        self._tx_seen[node] = (keyed, now)
+        if before is None:
+            return
+        was_keyed, then = before
+        gap = now - then
+        if not (was_keyed or keyed) or gap <= 0 or gap > TX_GAP:
+            return
+        self._tx_pending[(self.day(then), node, "tx_seconds")] += gap * (was_keyed + keyed) / 2
+
+    def flush(self, now: float) -> bool:
+        """Save measured transmitter time; True when there was any."""
+        pending, self._tx_pending = self._tx_pending, defaultdict(float)
+        # Talkers are only needed for days a key-up can still finish on.
+        keep = {self.day(now), self.day(now - 86400)}
+        self._talkers = {key: seen for key, seen in self._talkers.items() if key[0] in keep}
+        if not pending:
+            return False
+        self.store.add(pending)
+        return True
+
+    def _outside(self, item: Mapping[str, Any]) -> str | None:
+        """The outside node a transmission came from, if it came from one."""
+        source = str(item.get("source"))
+        if item.get("kind") == "local" or source in self.watched:
+            return None
+        return source
+
+    def today(self, now: float) -> dict[str, Any]:
+        """Today's counters for every node: ``{"day", "nodes": {node: {metric: value}}}``."""
+        day = self.day(now)
+        return {"day": day, "nodes": self._fill(self.store.rows(day, day))}
+
+    def range(self, first: str, last: str, by: str = "day", nodes: Sequence[str] | None = None) -> dict[str, Any]:
+        """Totals from ``first`` to ``last`` (ISO days, inclusive) in periods of a day, week, month or year.
+
+        Weeks run Monday to Sunday; the first and last periods are cut to the
+        range. Counts and seconds are sums. Outside talkers are only known per
+        day, so a period gives its busiest day's count as ``outside_talkers_peak``.
+        """
+        try:
+            start, end = date.fromisoformat(first), date.fromisoformat(last)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("from and to must be days like 2026-12-09") from exc
+        if end < start:
+            raise ValueError("to must not be before from")
+        if (end - start).days >= MAX_RANGE_DAYS:
+            raise ValueError(f"a range can be at most {MAX_RANGE_DAYS} days")
+        if by not in PERIODS:
+            raise ValueError(f"by must be one of {', '.join(PERIODS)}")
+        nodes = self.watched if nodes is None else list(nodes)
+        rows = self.store.rows(start.isoformat(), end.isoformat())
+        spans = [(low.isoformat(), high.isoformat()) for low, high in _periods(start, end, by)]
+        starts = [low for low, _high in spans]
+        inside: list[list[tuple[str, str, str, float]]] = [[] for _ in spans]
+        for row in rows:
+            inside[bisect_right(starts, row[0]) - 1].append(row)
+        periods = [
+            {"start": low, "end": high, "nodes": self._fill(found, nodes, peak=True)}
+            for (low, high), found in zip(spans, inside)
+        ]
+        return {
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+            "by": by,
+            "periods": periods,
+            "total": self._fill(rows, nodes, peak=True),
+        }
+
+    def _blank(self, node: str, peak: bool = False) -> dict[str, float | int]:
+        metrics = NODE_METRICS + (HUB_METRICS if node in self.hubs else ())
+        return {(f"{metric}_peak" if peak and metric in PEAKS else metric): 0 for metric in metrics}
+
+    def _fill(
+        self, rows: Iterable[tuple[str, str, str, float]], nodes: Sequence[str] | None = None, peak: bool = False
+    ) -> dict[str, dict]:
+        nodes = self.watched if nodes is None else nodes
+        found = {node: self._blank(node, peak) for node in nodes}
+        for _day, node, metric, value in rows:
+            if node not in found:
+                continue
+            if metric in PEAKS:
+                name = f"{metric}_peak" if peak else metric
+                found[node][name] = _value(metric, max(found[node].get(name, 0), value))
+            else:
+                found[node][metric] = _value(metric, found[node].get(metric, 0) + value)
+        return found
+
+
+def _periods(start: date, end: date, by: str) -> list[tuple[date, date]]:
+    """Calendar periods covering [start, end], each cut to the range."""
+    found = []
+    cursor = start
+    while cursor <= end:
+        if by == "day":
+            following = cursor + timedelta(days=1)
+        elif by == "week":
+            following = cursor + timedelta(days=7 - cursor.weekday())
+        elif by == "month":
+            following = date(cursor.year + cursor.month // 12, cursor.month % 12 + 1, 1)
+        else:
+            following = date(cursor.year + 1, 1, 1)
+        found.append((cursor, min(end, following - timedelta(days=1))))
+        cursor = following
+    return found

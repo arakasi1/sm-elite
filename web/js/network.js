@@ -7,9 +7,9 @@
 // Loaded before app.js, and uses app.js globals (state, $, nodeAttr, networkNode,
 // nodeLabel, labelled, hubsText, compareNodes, clock, lengthLabel, ...) only when
 // called. Tiles, hub cards and rows are built once and patched in place; the
-// slots marked for later features (actions, today's counts) are never touched here.
+// actions slots are left for a later feature.
 
-const networkLive = { view: null };
+const networkLive = { view: null, today: null };
 
 const TX_REASON = { local: "Repeating", network: "Network", telemetry: "ID", playback: "Playback" };
 const TX_REASON_TITLE = {
@@ -89,6 +89,7 @@ function tileFor(id) {
     <div class="tile-actions"></div>`;
   tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
   insertInOrder($("strip"), tile, id, "repeater");
+  paintTileCounts(tile);
   return tile;
 }
 
@@ -133,6 +134,7 @@ function hubCardFor(id) {
     </table>`;
   card.querySelector(".hub-name").replaceChildren(...labelled(id, id));
   insertInOrder($("hub-cards"), card, id, "hub");
+  paintHubCounts(card);
   return card;
 }
 
@@ -224,6 +226,51 @@ function renderHubRow(card, hub, conn) {
   row.classList.toggle("keyed", Boolean(conn.ptt));
   row.classList.toggle("connecting", String(conn.state || "").toUpperCase() === "CONNECTING");
   row.classList.toggle("selected", id === state.target);
+}
+
+// ---- Today's counters (fork feature: daily totals) ----
+
+// The websocket's today message: {day, nodes: {id: {keyups, kerchunks, talk_seconds, ...}}}.
+function onToday(today) {
+  networkLive.today = today;
+  for (const tile of $("strip").querySelectorAll(".tile")) paintTileCounts(tile);
+  for (const card of $("hub-cards").querySelectorAll(".hub-card")) paintHubCounts(card);
+}
+
+function todayFor(id) {
+  return networkLive.today?.nodes?.[String(id)] || null;
+}
+
+function paintTileCounts(tile) {
+  const counts = todayFor(tile.dataset.repeater);
+  const line = tile.querySelector(".tile-counts");
+  line.hidden = !counts;
+  if (!counts) return;
+  line.textContent = `Today ${plural(counts.keyups, "key-up")} · ${plural(counts.kerchunks, "kerchunk")} · ${talkClock(counts.talk_seconds)} talk`;
+  line.title = "Since midnight: key-ups on its own receiver, the kerchunks among them, and how long they lasted";
+}
+
+function paintHubCounts(card) {
+  const counts = todayFor(card.dataset.hub);
+  const line = card.querySelector(".hub-counts");
+  line.hidden = !counts || counts.transmissions === undefined;
+  if (line.hidden) return;
+  line.textContent = `Today ${plural(counts.transmissions, "transmission")} · ${talkClock(counts.transmission_seconds)} talk`;
+  line.title = "Since midnight: transmissions this hub heard directly, and how long they lasted";
+}
+
+function plural(count, noun) {
+  const value = Number(count) || 0;
+  return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
+// Talk time as a clock: 6:12, or 1:06:12 past an hour.
+function talkClock(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
 function tag(text, className) {

@@ -79,6 +79,8 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_delete("/api/favorites", favorites_delete)
     app.router.add_post("/api/favorites/watch", favorites_watch)
     app.router.add_get("/api/heard", heard)
+    # Fork feature (daily totals).
+    app.router.add_get("/api/totals", totals)
     app.router.add_get("/api/directory", directory_search)
     app.router.add_get("/api/access", access_get)
     app.router.add_post("/api/access", access_post)
@@ -860,6 +862,30 @@ async def heard(request: web.Request) -> web.Response:
     return web.json_response(engine.heard(nodes, limit, kerchunks=kerchunks))
 
 
+async def totals(request: web.Request) -> web.Response:
+    """Fork feature (daily totals): sums by day, week, month or year; ``from``/``to`` default to today."""
+    engine: Engine = request.app["engine"]
+    if engine.daily is None or not engine.settings.history_enabled:
+        return web.json_response({"enabled": False})
+    today = engine.daily.day(time.time())
+    known = engine.settings.display_order()
+    asked = [part.strip() for part in request.query.get("nodes", "").split(",") if part.strip()]
+    unknown = [node for node in asked if node not in known]
+    if unknown:
+        raise ValueError(f"unknown node {unknown[0][:20]}")
+    found = engine.daily.range(
+        request.query.get("from", today),
+        request.query.get("to", request.query.get("from", today)),
+        request.query.get("by", "day"),
+        [node for node in known if node in asked] if asked else known,
+    )
+    return web.json_response({"enabled": True, "timezone": engine.settings.timezone or _local_zone(), "today": today, **found})
+
+
+def _local_zone() -> str:
+    return datetime.now().astimezone().tzname() or ""
+
+
 async def directory_search(request: web.Request) -> web.Response:
     if _require(request, "viewer") is None:
         raise web.HTTPUnauthorized(
@@ -1278,6 +1304,8 @@ def _stores(engine: Engine) -> dict:
         "schedule.db": engine.schedule,
         "history.db": engine.history,
         "actions.db": engine.actions,
+        # Fork feature (daily totals): in the history part.
+        "totals.db": engine.totals,
     }
     return {name: store for name, store in found.items() if store is not None}
 
@@ -1361,7 +1389,8 @@ async def settings_restore(request: web.Request) -> web.Response:
         if "accounts" in wanted:
             restored.append(f"{archive.users} users and {archive.jobs} scheduled actions")
         if "history" in wanted:
-            restored.append("last heard and the action log")
+            restored.append("last heard, daily totals and the action log")
+            await engine.rebuild_totals()
         source = f"{archive.manifest.get('host') or 'unknown host'}, {archive.manifest.get('created') or 'unknown date'}"
     _log(request, "restore settings backup", detail=f"from {source}: {', '.join(restored)}")
     restart = await engine.admin.restart_dashboard(user.name) if "config" in wanted else ""
