@@ -1,3 +1,23 @@
+sm-elite (0.2.24+fork2) unstable; urgency=medium
+
+  * Air time: each repeater's transmitter time now comes from app_rpt's own
+    TxTimeToday, read over the node's AMI login every
+    `[history] nodestat_seconds` (5). It uses a second AMI session per
+    repeater host. A node that can't answer (or a site with
+    `allowmultiplelogin = no`) keeps the polled estimate. The daily totals'
+    TX column switches to this source from today on. Only with node roles.
+  * Repeater tiles show overs · kerchunks · talk, and hub cards show QSOs ·
+    overs · talk. An over is a key-up that isn't a kerchunk. A QSO is a
+    stretch of a hub's traffic between `[history] qso_quiet_seconds` (300)
+    of quiet, holding at least two overs. The Stats page adds QSOs per hub
+    with longest and average length, QSOs taken part in per repeater, and
+    air time.
+  * Key-up and kerchunk counts are still read by polling and can miss
+    key-ups shorter than a poll; see "How exact the counts are" in the
+    Stats docs.
+
+ -- Cody Anderson <cody@arakasi.net>  Thu, 10 Dec 2026 15:40:03 -0700
+
 sm-elite (0.2.24+fork1) unstable; urgency=medium
 
   * Fork build of 0.2.24 with the hub-network features. A site with no
