@@ -16,7 +16,6 @@ from .store import SQLiteStore
 
 LOCAL = "local"
 LOCAL_DESC = "Local radio"
-MIN_SECONDS = 0.5
 MAX_TIMER = 3600
 OFFLINE_GRACE = 30.0
 
@@ -45,6 +44,15 @@ class Keyup:
             "seconds": round(max(0.0, end - self.started), 1),
             "live": self.ended is None,
         }
+
+
+def _keyups(rows: list[Any]) -> list[dict[str, Any]]:
+    """Stored rows as ``Keyup.as_dict`` rows."""
+    return [
+        Keyup(node=row["node"], source=row["source"], desc=row["desc"], started=row["started"], ended=row["ended"],
+              id=row["id"]).as_dict()
+        for row in rows
+    ]
 
 
 def _timer(value: Any) -> float | None:
@@ -98,8 +106,8 @@ class KeyTracker:
             keyup.ended = max(keyup.started, keyup.seen, end)
             del self.open[key]
             changed = True
-            if keyup.ended - keyup.started >= MIN_SECONDS:
-                finished.append(keyup)
+            # Fork feature (last heard by origin): short key-ups are kept; Last heard tags kerchunks.
+            finished.append(keyup)
         for source, (desc, start) in keyed.items():
             if (node, source) in self.open:
                 self.open[(node, source)].seen = now
@@ -118,8 +126,8 @@ class KeyTracker:
             keyup.ended = max(keyup.started, keyup.seen)
             del self.open[key]
             changed = True
-            if keyup.ended - keyup.started >= MIN_SECONDS:
-                finished.append(keyup)
+            # Fork feature (last heard by origin): short key-ups are kept here too.
+            finished.append(keyup)
         return finished, changed
 
 
@@ -163,19 +171,21 @@ class HistoryStore(SQLiteStore):
         marks = ",".join("?" for _ in nodes)
         rows = self._db.execute(
             f"SELECT * FROM heard WHERE node IN ({marks}) ORDER BY started DESC LIMIT ?",
-            (*nodes, max(1, min(limit, 500))),
+            # Fork feature (last heard by origin): Engine.heard caps the limit; one transmission is several rows.
+            (*nodes, max(1, limit)),
         ).fetchall()
-        return [
-            Keyup(
-                node=row["node"],
-                source=row["source"],
-                desc=row["desc"],
-                started=row["started"],
-                ended=row["ended"],
-                id=row["id"],
-            ).as_dict()
-            for row in rows
-        ]
+        return _keyups(rows)
+
+    def since(self, nodes: list[str], started: float, limit: int = 5000) -> list[dict[str, Any]]:
+        """Key-ups on these nodes that started at or after ``started``, newest first."""
+        if not nodes:
+            return []
+        marks = ",".join("?" for _ in nodes)
+        rows = self._db.execute(
+            f"SELECT * FROM heard WHERE node IN ({marks}) AND started >= ? ORDER BY started DESC LIMIT ?",
+            (*nodes, started, limit),
+        ).fetchall()
+        return _keyups(rows)
 
     def prune(self, now: float | None = None) -> int:
         now = time.time() if now is None else now

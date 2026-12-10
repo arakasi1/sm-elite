@@ -105,6 +105,7 @@ class Settings:
     history_enabled: bool = True
     history_days: int = 30
     action_days: int = 90
+    kerchunk_seconds: float = 1.5
     admin_enabled: bool = False
     admin_config_dir: Path = Path("/etc/asterisk")
     admin_log_file: Path = Path("/var/log/asterisk/messages.log")
@@ -335,6 +336,12 @@ def load_settings(path: Path) -> Settings:
     settings.history_enabled = history.get("enabled", "yes").strip().lower() not in {"no", "false", "0"}
     settings.history_days = max(1, int(history.get("keep_days", settings.history_days)))
     settings.action_days = max(1, int(history.get("action_days", settings.action_days)))
+    # Fork feature (last heard by origin): local key-ups shorter than this are tagged as kerchunks.
+    kerchunk = float(history.get("kerchunk_seconds", settings.kerchunk_seconds))
+    if math.isfinite(kerchunk) and kerchunk >= 0:
+        settings.kerchunk_seconds = kerchunk
+    else:
+        log.warning("[history] kerchunk_seconds %r is not usable; using %.1f s", history.get("kerchunk_seconds"), settings.kerchunk_seconds)
 
     admin = parser["admin"] if parser.has_section("admin") else {}
     settings.admin_enabled = admin.get("enabled", "no").strip().lower() in {"yes", "true", "1"}

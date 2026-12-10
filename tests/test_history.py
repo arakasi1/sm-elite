@@ -71,12 +71,17 @@ class TrackerTests(unittest.TestCase):
         done, _ = tracker.observe(snap(), now=105)
         self.assertEqual([(item.started, item.ended) for item in done], [(100, 105)])
 
-    def test_drops_blips(self):
+    def test_keeps_short_key_ups(self):
+        # Fork feature (last heard by origin): kerchunks are kept and tagged, not dropped.
         tracker = KeyTracker()
         tracker.observe(snap(rx=True), now=10)
         done, changed = tracker.observe(snap(), now=10.2)
         self.assertTrue(changed)
-        self.assertEqual(done, [])
+        self.assertEqual([(item.source, item.as_dict()["seconds"]) for item in done], [("local", 0.2)])
+        tracker.observe(snap(conns=[conn("2000", True, since_key=0)]), now=20)
+        tracker.observe(snap(online=False), now=20.1)
+        done, _ = tracker.observe(snap(online=False), now=20.1 + OFFLINE_GRACE)
+        self.assertEqual([item.source for item in done], ["2000"])
 
 
 class StoreTests(unittest.TestCase):

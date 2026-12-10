@@ -77,8 +77,8 @@ class EngineFailureTests(unittest.IsolatedAsyncioTestCase):
         engine = Engine(Settings(demo=True), auth=None, directory=None, history=history)
         heard = []
 
-        async def publish_heard(node, done, live):
-            heard.append((node, done, live))
+        async def publish_heard(done, live):
+            heard.append((done, live))
 
         engine.hub.publish_heard = publish_heard
         snap = {"node": "1998", "online": True, "rx_keyed": True, "conns": []}
@@ -86,7 +86,7 @@ class EngineFailureTests(unittest.IsolatedAsyncioTestCase):
         engine.keys.open[("1998", "local")].started -= 5
         with self.assertLogs("smelite", "WARNING"):
             await engine._record(dict(snap, rx_keyed=False))
-        self.assertEqual(heard[-1], ("1998", [], []))
+        self.assertEqual(heard[-1], ([], []))
 
         history.prune.side_effect = sqlite3.OperationalError("disk I/O error")
         with self.assertLogs("smelite", "WARNING"):

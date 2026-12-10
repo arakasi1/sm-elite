@@ -4,7 +4,8 @@ const state = {
   stats: new Map(),
   voters: new Map(),
   heard: [],
-  heardLive: new Map(),
+  // Live transmissions heard on the nodes this page watches (last heard by origin).
+  heardLive: [],
   heardEnabled: false,
   favorites: [],
   favFile: "favorites.ini",
@@ -1069,17 +1070,13 @@ async function loadHeard() {
   const buffered = [];
   state.heardBuffer = buffered;
   try {
-    const data = await api(`/api/heard?nodes=${encodeURIComponent(state.selected.join(","))}&limit=50`);
+    const kerchunks = display.hideKerchunks ? "&kerchunks=no" : "";
+    const data = await api(`/api/heard?nodes=${encodeURIComponent(state.selected.join(","))}&limit=50${kerchunks}`);
     if (state.heardBuffer !== buffered) return;
     state.heardEnabled = Boolean(data.enabled);
     state.heard = data.items || [];
-    state.heardLive.clear();
-    for (const entry of stampLive(data.live)) {
-      alerts.seen.add(`${entry.node}:${entry.source}:${entry.started}`);
-      const list = state.heardLive.get(entry.node) || [];
-      list.push(entry);
-      state.heardLive.set(entry.node, list);
-    }
+    state.heardLive = stampLive(data.live);
+    for (const entry of state.heardLive) alerts.seen.add(`${entry.node}:${entry.source}:${entry.started}`);
     state.heardBuffer = null;
     for (const message of buffered) onHeard(message);
   } catch {
@@ -1247,7 +1244,7 @@ function onHeard(message) {
   const known = new Set(state.heard.map((entry) => entry.id));
   const fresh = (message.done || []).filter((entry) => !known.has(entry.id));
   state.heard = [...fresh, ...state.heard].sort((a, b) => b.started - a.started).slice(0, 100);
-  state.heardLive.set(message.node, stampLive(message.live));
+  state.heardLive = stampLive(message.live);
   state.heardEnabled = true;
   renderHeard();
 }
@@ -1269,9 +1266,10 @@ function renderHeard() {
   host.append(title, note);
 
   const many = state.selected.length > 1;
-  const live = state.selected.flatMap((id) => state.heardLive.get(id) || []);
+  const shown = (entry) => heardOnPage(entry) && !(display.hideKerchunks && entry.kerchunk);
+  const live = state.heardLive.filter(shown);
   live.sort((a, b) => a.started - b.started);
-  const done = state.heard.filter((entry) => state.selected.includes(entry.node));
+  const done = state.heard.filter(shown);
   if (!live.length && !done.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
@@ -1283,7 +1281,9 @@ function renderHeard() {
   const table = document.createElement("table");
   table.className = "heard";
   const head = document.createElement("tr");
-  for (const label of ["When", ...(many ? ["On"] : []), "Node", "Who", "Length"]) {
+  const network = Boolean(state.boot?.network);
+  const labels = network ? ["When", "From", "Hub", "Length"] : ["When", ...(many ? ["On"] : []), "Node", "Who", "Length"];
+  for (const label of labels) {
     const cell = document.createElement("th");
     cell.textContent = label;
     head.append(cell);
@@ -1298,6 +1298,11 @@ function renderHeard() {
     when.textContent = entry.live ? "Now" : whenLabel(entry.started);
     when.title = entry.live ? "Keyed right now" : agoLabel(entry.started);
     row.append(when);
+    if (network) {
+      row.append(...heardOriginCells(entry), heardLength(entry));
+      body.append(row);
+      continue;
+    }
     if (many) {
       const on = document.createElement("td");
       on.textContent = nodeLabel(entry.node) || entry.node;
@@ -1314,13 +1319,77 @@ function renderHeard() {
     }
     const who = document.createElement("td");
     who.textContent = entry.desc || "";
-    const length = document.createElement("td");
-    length.textContent = entry.live ? lengthLabel(liveSeconds(entry)) : lengthLabel(entry.seconds);
-    row.append(node, who, length);
+    row.append(node, who, heardLength(entry));
     body.append(row);
   }
   table.append(thead, body);
   host.append(table);
+}
+
+// Fork feature (last heard by origin): each row is one transmission, at its origin,
+// with every node that heard it in heard_on; short RF key-ups are tagged kerchunks.
+function heardOnPage(entry) {
+  return (entry.heard_on || [entry.node]).some((id) => state.selected.includes(String(id)));
+}
+
+function heardLength(entry) {
+  const cell = document.createElement("td");
+  if (entry.kerchunk) {
+    const tag = document.createElement("span");
+    tag.className = "kerchunk-tag";
+    tag.textContent = "kerchunk";
+    tag.title = "A short key-up on the local receiver";
+    cell.append(tag, " ");
+  }
+  cell.append(entry.live ? lengthLabel(liveSeconds(entry)) : lengthLabel(entry.seconds));
+  return cell;
+}
+
+// With roles: "Ridge Hill RF · in Hub", or an outside talker and the hub it talked on.
+function heardOriginCells(entry) {
+  const from = document.createElement("td");
+  if (entry.kind === "local") {
+    const label = nodeLabel(entry.node);
+    if (label) {
+      const strong = document.createElement("strong");
+      strong.textContent = label;
+      from.append(strong);
+      const operatorTag = networkNode(entry.node)?.operator;
+      if (operatorTag) {
+        const tag = document.createElement("span");
+        tag.className = "op-tag";
+        tag.textContent = operatorTag;
+        from.append(" ", tag);
+      }
+      from.append(" RF");
+    } else {
+      from.append(`${entry.node} RF`);
+    }
+  } else {
+    const link = document.createElement("span");
+    link.className = "node";
+    link.textContent = nodeName(entry.source);
+    link.addEventListener("click", () => chooseTarget(entry.source));
+    from.append(link);
+    if (entry.desc) {
+      const quiet = document.createElement("span");
+      quiet.className = "muted";
+      quiet.textContent = ` · ${entry.desc}`;
+      from.append(quiet);
+    }
+  }
+  const hubs = (entry.hubs || []).map((id) => nodeLabel(id) || id).join(", ");
+  const where = document.createElement("td");
+  if ((entry.hubs || []).includes(String(entry.node))) {
+    where.textContent = hubs;
+  } else {
+    const parts = [];
+    if (entry.kind !== "local") parts.push(`via ${nodeLabel(entry.node) || entry.node}`);
+    if (hubs) parts.push(`in ${hubs}`);
+    where.textContent = parts.join(" · ");
+  }
+  where.className = "muted hub";
+  return [from, where];
 }
 
 const DISPLAY_KEY = "smelite-display";
@@ -1350,7 +1419,7 @@ const DISPLAY_PARTS = [
 ];
 const CONTROL_PARTS = new Set(["finder", "favorites"]);
 const HEARD_ROWS = [5, 10, 25, 50];
-const display = { hidden: new Set(), heardRows: 5, tempUnit: "F" };
+const display = { hidden: new Set(), heardRows: 5, tempUnit: "F", hideKerchunks: false };
 
 function loadDisplay() {
   try {
@@ -1358,6 +1427,7 @@ function loadDisplay() {
     display.hidden = new Set(Array.isArray(saved.hidden) ? saved.hidden : []);
     if (HEARD_ROWS.includes(saved.heardRows)) display.heardRows = saved.heardRows;
     if (saved.tempUnit === "C" || saved.tempUnit === "F") display.tempUnit = saved.tempUnit;
+    display.hideKerchunks = saved.hideKerchunks === true;
   } catch {
     localStorage.removeItem(DISPLAY_KEY);
   }
@@ -1369,6 +1439,7 @@ function saveDisplay() {
     hidden: [...display.hidden],
     heardRows: display.heardRows,
     tempUnit: display.tempUnit,
+    hideKerchunks: display.hideKerchunks,
   }));
   applyDisplay();
   renderHeard();
@@ -1415,6 +1486,7 @@ function openDisplay() {
   }
   $("display-heard-rows").value = String(display.heardRows);
   $("display-temp-unit").value = display.tempUnit;
+  $("display-hide-kerchunks").checked = display.hideKerchunks;
   $("display-dialog").showModal();
 }
 
@@ -1429,8 +1501,18 @@ function wireDisplay() {
     display.tempUnit = event.target.value === "C" ? "C" : "F";
     saveDisplay();
   });
+  $("display-hide-kerchunks").addEventListener("change", (event) => {
+    display.hideKerchunks = event.target.checked;
+    saveDisplay();
+    // The server fills the row count with what's left once kerchunks are out.
+    loadHeard();
+  });
   $("display-reset").addEventListener("click", () => {
     display.hidden.clear();
+    if (display.hideKerchunks) {
+      display.hideKerchunks = false;
+      loadHeard();
+    }
     saveDisplay();
     openDisplay();
   });
@@ -3226,7 +3308,7 @@ async function boot() {
   refreshHealth();
   setInterval(refreshHealth, 15000);
   setInterval(() => {
-    if (state.selected.some((id) => (state.heardLive.get(id) || []).length)) renderHeard();
+    if (state.heardLive.some(heardOnPage)) renderHeard();
   }, 1000);
 }
 

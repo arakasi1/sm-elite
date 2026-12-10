@@ -855,7 +855,8 @@ async def heard(request: web.Request) -> web.Response:
         limit = int(request.query.get("limit", "50"))
     except ValueError as exc:
         raise ValueError("limit must be a number") from exc
-    return web.json_response(engine.heard(nodes, limit))
+    kerchunks = request.query.get("kerchunks", "yes").strip().lower() not in {"no", "false", "0"}
+    return web.json_response(engine.heard(nodes, limit, kerchunks=kerchunks))
 
 
 async def directory_search(request: web.Request) -> web.Response:

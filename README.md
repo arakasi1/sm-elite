@@ -35,7 +35,7 @@ Everything is original code, apart from the node status updater, which comes fro
 
 - **Live node cards** with every connected link, direction, mode, and transmit state, plus the Supermon-style [status block](docs/node-status.md).
 - **Control bar**: connect, monitor, local monitor, disconnect, disconnect all, DTMF, and command templates from `commands.ini`. It shows only for operators and admins, and only lists the nodes their account may control. Click a connected node on a card to select that card's local node and put the peer in Target; double-click disconnects it.
-- **Last heard**: who keyed up, on which node, and for how long, kept for 30 days. The panel shows the latest 5 by default.
+- **[Last heard](docs/last-heard.md)**: who keyed up, on which node, and for how long, kept for 30 days, one row per transmission with short key-ups tagged as kerchunks. The panel shows the latest 5 by default.
 - **Display**: each browser picks which panels, node-card lines, and connection columns it shows, plus how many last heard rows. Handy for a kiosk screen that only needs the node cards.
 - **[Themes](docs/themes.md)**: dark, light, blue, green, seafoam, and neon purple, plus custom themes you build, share as a file, or set as the site default.
 - **Find a node**: for operators and admins, search the AllStar node directory by callsign, city, hub name, or number, with your own [private node names](docs/node-names.md) mixed in. Theme, Display, Touch, and Alerts live under **Settings**; account tools under your name.
@@ -63,6 +63,7 @@ Everything is original code, apart from the node status updater, which comes fro
 | [Announce](docs/announce.md) | text-to-speech, uploaded MP3 and WAV sounds, polite and priority playback |
 | [DVSwitch](docs/dvswitch.md) | bridges, networks, talkgroups, and the supermon-ng import |
 | [Schedule](docs/schedule.md) | timed and one-time actions |
+| [Last heard](docs/last-heard.md) | one row per transmission, echoes, kerchunks, the heard API |
 | [Themes](docs/themes.md) | built-in and custom themes, the site default |
 | [Action log](docs/action-log.md) | what is recorded, results, filters and CSV, and for how long |
 | [Admin tools](docs/admin.md) | the Admin page and how SM-Elite gets root access |

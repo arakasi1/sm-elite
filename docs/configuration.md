@@ -11,7 +11,7 @@
 | `[commands]` | `file` with the command templates for the More commands menu |
 | `[database]` | `url`, `file`, `private` (your own node names, see [Private node names](node-names.md)), `refresh_minutes` for the AllStar node directory |
 | `[stats]` | `enabled`, `min_gap_seconds` between AllStar per-node stats request starts (default 2.2, floor 2.0, max 60, non-finite falls back to the default; ASL allows 30/minute/IP) |
-| `[history]` | `enabled`, `keep_days` for last heard, `action_days` for the [action log](action-log.md) (default 90) |
+| `[history]` | `enabled`, `keep_days` for last heard, `kerchunk_seconds` (default 1.5, see [Last heard](last-heard.md#kerchunks)), `action_days` for the [action log](action-log.md) (default 90) |
 | `[admin]` | `enabled`, `config_dir` (`/etc/asterisk`), `log_file`, `helper` |
 | `[sounds]` | `directory`, `voices` (Piper `.onnx` models), `piper`, `sox`, `max_chars` (see [Announce](announce.md)) |
 | `[system]` | `services` to show on the System page |
@@ -35,6 +35,8 @@ Once any node has a role:
 - Card titles, connection rows, Last heard and the node pickers show the label first, then the number: "Ridge Hill · 1990 · N0RDG Ridge Hill 146.640".
 - Each repeater's card says which hubs it is in, read from its live links: a repeater is in a hub while it has an established link to a node whose role is `hub`. Membership is never configured. "Not in a hub" shows in red.
 - While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
+- Repeaters are polled every 0.4 s whatever their `pollinterval`, so short key-ups on their receivers are caught. Nodes are polled in one cycle, so the other nodes go at 0.4 s too.
+- Last heard reads by origin and hub: "Ridge Hill RF · in Hub" (see [Last heard](last-heard.md)).
 
 Nodes listed in `multinodes` share their stanza's AMI login and have no section of their own. To give one a role or label, add a section named after its number with no `host`; it keeps using the login of the stanza that lists it, so there is still one AMI connection per host:
 

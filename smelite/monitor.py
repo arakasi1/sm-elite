@@ -32,7 +32,7 @@ from .auth import AuthStore
 from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
-from .network import NetworkTracker
+from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
 from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
 
@@ -43,6 +43,14 @@ POLITE_POLL = 0.5
 POLITE_CLEAR = 1.5
 SEND_TIMEOUT = 2.0
 LOOP_RETRY = 5.0
+# Fork feature (last heard by origin): how far around a key-up to look for the
+# rest of its transmission, and the poll interval repeaters get.
+HEARD_CONTEXT = 300.0
+# Last heard is public, so one request reads at most this many stored rows in a pass
+# (its own nodes' rows and the context around them together), in at most HEARD_PASSES passes.
+HEARD_ROW_BUDGET = 6000
+HEARD_PASSES = 3
+REPEATER_POLL = 0.4
 
 
 class Hub:
@@ -55,7 +63,8 @@ class Hub:
         # Keyed by (watched node, voter id); a voter id need not be a node anyone subscribes to.
         self.voters: dict[tuple[str, str], dict] = {}
         self.activities: dict[str, dict] = {}
-        self.live_heard: dict[str, list[dict]] = {}
+        # Fork feature (last heard by origin): live transmissions, each with the nodes that hear it.
+        self.live_heard: list[dict] = []
         self.network: dict | None = None
 
     def add(self, ws: Any, transport: Any = None) -> None:
@@ -112,9 +121,18 @@ class Hub:
         self.activities[payload["node"]] = payload
         await self.publish({"type": "stats", "data": payload})
 
-    async def publish_heard(self, node: str, done: list[dict], live: list[dict]) -> None:
-        self.live_heard[node] = live
-        await self.publish({"type": "heard", "node": node, "done": done, "live": live}, only=node)
+    async def publish_heard(self, done: list[dict], live: list[dict]) -> None:
+        """Send finished and live transmissions to each page watching a node that heard them."""
+        before = self.live_heard
+        self.live_heard = live
+        touched = {node for item in (*done, *live, *before) for node in item["heard_on"]}
+        targets = [(ws, nodes) for ws, nodes in list(self.clients.items()) if nodes & touched]
+        if not targets:
+            return
+        sent = await asyncio.gather(*(self._send(ws, _heard_for(nodes, done, live)) for ws, nodes in targets))
+        for (ws, _nodes), ok in zip(targets, sent):
+            if not ok:
+                self.remove(ws)
 
     async def publish_network(self, payload: dict) -> None:
         """Fork feature (node roles): send every page the hubs each repeater is in."""
@@ -126,11 +144,12 @@ class Hub:
         messages = []
         if self.network is not None:
             messages.append({"type": "network", "data": self.network})
+        heard = _heard_for(nodes, [], self.live_heard)
+        if heard["live"]:
+            messages.append(heard)
         for node in nodes:
             if node in self.snapshots:
                 messages.append({"type": "snapshot", "data": self.snapshots[node]})
-            if self.live_heard.get(node):
-                messages.append({"type": "heard", "node": node, "done": [], "live": self.live_heard[node]})
             for (owner, voter), payload in list(self.voters.items()):
                 if owner == node:
                     messages.append({"type": "voter", "node": voter, "data": payload})
@@ -140,6 +159,15 @@ class Hub:
             if not await self._send(ws, message):
                 self.remove(ws)
                 return
+
+
+def _heard_for(nodes: set[str], done: list[dict], live: list[dict]) -> dict:
+    """The ``heard`` message for one page: transmissions heard on any node it watches."""
+
+    def pick(items: list[dict]) -> list[dict]:
+        return [item for item in items if nodes.intersection(item["heard_on"])]
+
+    return {"type": "heard", "done": pick(done), "live": pick(live)}
 
 
 def _offline(node: str, desc: str, message: str) -> dict:
@@ -190,6 +218,9 @@ class Engine:
         self.actions = actions
         self.schedule = schedule
         self.keys = KeyTracker()
+        # Fork feature (last heard by origin): key-ups that ended in the last HEARD_CONTEXT seconds,
+        # to place the echoes of a transmission.
+        self._heard_recent: list[dict] = []
         self.network = NetworkTracker({node: settings.node_info(node) for node in settings.monitored_ids()})
         self._pruned_at = 0.0
         self.admin = AdminTools(
@@ -302,10 +333,8 @@ class Engine:
                 if not polled:
                     await asyncio.sleep(1)
                     continue
-                for node_id in polled:
-                    cfg = self.settings.node_by_id(node_id)
-                    if cfg is not None:
-                        interval = min(interval, max(0.4, cfg.poll_interval))
+                # Fork feature (last heard by origin): repeaters set the pace (REPEATER_POLL).
+                interval = self._poll_interval(polled)
                 # Hosts are polled side by side; nodes on one host still go in order.
                 # Each host contains its own failure, so one host failing never cancels
                 # another mid-request; the task group still awaits them all on shutdown.
@@ -320,6 +349,18 @@ class Engine:
                 log.exception("poll: cycle failed; retrying in %.0f seconds", LOOP_RETRY)
                 interval = LOOP_RETRY
             await asyncio.sleep(interval)
+
+    def _poll_interval(self, polled: set[str]) -> float:
+        interval = 1.0
+        for node_id in polled:
+            # Fork feature (last heard by origin): a repeater's receiver has no timer, so poll it fast.
+            if node_id in self.network.repeaters:
+                interval = min(interval, REPEATER_POLL)
+                continue
+            cfg = self.settings.node_by_id(node_id)
+            if cfg is not None:
+                interval = min(interval, max(0.4, cfg.poll_interval))
+        return interval
 
     def _host_groups(self, nodes: set[str]) -> list[list[str]]:
         groups: dict[Any, list[str]] = {}
@@ -363,14 +404,31 @@ class Engine:
         finished, changed = self.keys.observe(snapshot, now)
         if not changed:
             return
-        done = []
+        # Fork feature (last heard by origin): the stored ids, to publish whole transmissions.
+        stored = set()
         for keyup in finished:
             try:
-                done.append(self.history.add(keyup).as_dict(now))
+                stored.add(self.history.add(keyup).id)
             except sqlite3.Error as exc:
                 log.warning("last heard: could not store a key-up on %s: %s", keyup.node, exc)
-        live = [keyup.as_dict(now) for keyup in self.keys.live(snapshot["node"])]
-        await self.hub.publish_heard(snapshot["node"], done, live)
+        recent = [row for row in self._heard_recent if row["ended"] >= now - HEARD_CONTEXT]
+        self._heard_recent = recent + [keyup.as_dict(now) for keyup in finished]
+        merged = self._transmissions([*self._heard_recent, *self._live_rows(now)], now)
+        done = [item for item in merged if item["id"] is not None and item["id"] in stored]
+        await self.hub.publish_heard(done, [item for item in merged if item["live"]])
+
+    def _live_rows(self, now: float) -> list[dict]:
+        return [keyup.as_dict(now) for keyup in self.keys.open.values()]
+
+    def _transmissions(self, rows: list[dict], now: float) -> list[dict]:
+        return transmissions(
+            rows,
+            self.settings.display_order(),
+            self.network.hubs,
+            now=now,
+            kerchunk_seconds=self.settings.kerchunk_seconds,
+            repeaters=list(self.network.repeaters) if self.network.active else None,
+        )
 
     def _prune(self) -> None:
         now = time.time()
@@ -385,12 +443,51 @@ class Engine:
         if removed:
             log.info("last heard: removed %d entries older than %d days", removed, self.history.keep_days)
 
-    def heard(self, nodes: list[str], limit: int) -> dict:
+    def heard(self, nodes: list[str], limit: int, kerchunks: bool = True) -> dict:
+        """Last heard for these nodes: one row per transmission heard on any of them (ADR 0001).
+
+        Fork feature (last heard by origin): transmissions, not one row per node.
+        """
         if not self._recording():
             return {"enabled": False, "items": [], "live": []}
         now = time.time()
-        live = [keyup.as_dict(now) for node in nodes for keyup in self.keys.live(node)]
-        return {"enabled": True, "items": self.history.recent(nodes, limit), "live": live}
+        limit = max(1, min(limit, 500))
+        # One transmission is a row on each node that heard it, and hidden kerchunks
+        # use up rows too, so read more until the limit is met, the log runs out, or the budget is spent.
+        most = HEARD_ROW_BUDGET // 2
+        wanted = min(limit * max(1, len(self.settings.display_order())), most)
+        for _ in range(HEARD_PASSES):
+            own = self.history.recent(nodes, wanted)
+            merged = self._heard_from(own, nodes, kerchunks, now, HEARD_ROW_BUDGET - len(own))
+            done = [item for item in merged if not item["live"]]
+            if len(done) >= limit or len(own) < wanted or wanted >= most:
+                break
+            wanted = min(wanted * 4, most)
+        return {"enabled": True, "items": done[:limit], "live": [item for item in merged if item["live"]]}
+
+    def _heard_from(self, own: list[dict], nodes: list[str], kerchunks: bool, now: float, room: int) -> list[dict]:
+        """The transmissions heard on ``nodes`` among these stored rows of theirs, live ones included.
+
+        ``room`` is how many more stored rows may be read for the context around them.
+        """
+        watched = self.settings.display_order()
+        rows = {row["id"]: row for row in own}
+        if own and (self.network.active or any(row["source"] in watched for row in own)):
+            # The origins and echoes around these rows on every node, back to the oldest row here,
+            # so an echo near the cut-off still finds its origin.
+            since = min(row["started"] for row in own) - HEARD_CONTEXT
+            context = self.history.since(watched, since, limit=max(1, room))
+            rows.update((row["id"], row) for row in context)
+            if len(context) >= room:
+                # The budget cut the context short: rows older than it would lose their origins.
+                floor = min(row["started"] for row in context)
+                rows = {key: row for key, row in rows.items() if row["started"] >= floor}
+        merged = self._transmissions([*rows.values(), *self._live_rows(now)], now)
+        wanted = set(nodes)
+        merged = [item for item in merged if wanted.intersection(item["heard_on"])]
+        if not kerchunks:
+            merged = [item for item in merged if not item["kerchunk"]]
+        return merged
 
     async def _poll_node(self, node_id: str) -> dict:
         if self.settings.demo:

@@ -10,7 +10,9 @@ so it is tested by feeding it snapshots.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from bisect import bisect_left, bisect_right
+from collections import deque
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from .config import NodeInfo
@@ -100,3 +102,132 @@ class NetworkTracker:
                 for node, info in self.repeaters.items()
             },
         }
+
+
+# Last heard by origin (fork feature): every watched node stores its own key-ups,
+# so one key-up on a linked network is stored once per node that heard it. These
+# group them into transmissions when Last heard is read (ADR 0001).
+
+# Link timers are exact, but a local receiver is only seen keyed at a poll, so
+# an origin can start up to a poll late against its echoes.
+ECHO_SLACK = 1.0
+KERCHUNK_SECONDS = 1.5
+
+
+def is_echo(row: Mapping[str, Any], watched: set[str]) -> bool:
+    """A key-up whose audio came over a link from another of our nodes."""
+    return row.get("kind") != "local" and str(row.get("source")) in watched
+
+
+def _span(row: Mapping[str, Any], now: float) -> tuple[float, float]:
+    ended = row.get("ended")
+    return float(row["started"]), float(ended) if ended is not None else now
+
+
+class _ByTime:
+    """Rows sorted by start, to find those overlapping a span without scanning them all."""
+
+    def __init__(self, rows: Sequence[Mapping[str, Any]], now: float):
+        self.now = now
+        self.rows = sorted(rows, key=lambda row: float(row["started"]))
+        self.starts = [float(row["started"]) for row in self.rows]
+        self.longest = max((end - start for start, end in (_span(row, now) for row in self.rows)), default=0.0)
+
+    def overlapping(self, start: float, end: float) -> list[Mapping[str, Any]]:
+        """The rows whose span meets [start, end]."""
+        first = bisect_left(self.starts, start - self.longest)
+        last = bisect_right(self.starts, end)
+        return [row for row in self.rows[first:last] if _span(row, self.now)[1] >= start]
+
+
+def _by_key(rows: Sequence[Mapping[str, Any]], key: str, now: float) -> dict[str, _ByTime]:
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row[key]), []).append(row)
+    return {name: _ByTime(group, now) for name, group in grouped.items()}
+
+
+def _orphans(rows: Sequence[Mapping[str, Any]], echoes: Sequence[Mapping[str, Any]], now: float) -> list[Mapping[str, Any]]:
+    """Echoes with no row on their source node around them: that node wasn't read, so they stand alone.
+
+    A live echo gets ECHO_SLACK to be joined, since its origin can show up a poll late.
+    """
+    by_node = _by_key(rows, "node", now)
+    found = []
+    for echo in echoes:
+        start, end = _span(echo, now)
+        if echo.get("ended") is None and now - start < ECHO_SLACK:
+            continue
+        source = by_node.get(str(echo["source"]))
+        if source is None or not source.overlapping(start - ECHO_SLACK, end + ECHO_SLACK):
+            found.append(echo)
+    return found
+
+
+def transmissions(
+    rows: Sequence[Mapping[str, Any]],
+    watched: Sequence[str],
+    hubs: Sequence[str] = (),
+    *,
+    now: float,
+    kerchunk_seconds: float = KERCHUNK_SECONDS,
+    repeaters: Collection[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Group per-node key-ups (``Keyup.as_dict`` rows, stored or live) into transmissions.
+
+    Each origin (a local receiver, or a link from a node we don't watch) is one
+    transmission. A key-up whose source is another watched node is an echo: it
+    is not a row of its own, and adds its node to ``heard_on`` of every
+    transmission it overlaps that reached its source. An echo with no row on
+    its source node around it (that node couldn't be read) is shown as its own
+    transmission instead, as it was before echoes were merged. ``hubs`` is the
+    origin's own node when it is a hub, else the hubs that heard the origin
+    directly. ``repeaters`` limits kerchunks to those nodes (None: any node).
+    Rows keep the origin's fields, newest first.
+    """
+    ours = set(watched)
+    rank = {node: index for index, node in enumerate(watched)}
+    echoes = [row for row in rows if is_echo(row, ours)]
+    alone = {id(row) for row in _orphans(rows, echoes, now)}
+    # Echoes by the node they came from, so each origin only looks at the ones around it.
+    by_source = _by_key(echoes, "source", now)
+    found = []
+    for origin in rows:
+        if is_echo(origin, ours) and id(origin) not in alone:
+            continue
+        start, end = _span(origin, now)
+        start, end = start - ECHO_SLACK, end + ECHO_SLACK
+        home = str(origin["node"])
+        heard = [home]
+        direct = {home}
+        # Follow the audio outward: the nodes that heard the origin, then those that heard them.
+        reached = deque([home])
+        while reached:
+            source = reached.popleft()
+            index = by_source.get(source)
+            for echo in index.overlapping(start, end) if index is not None else ():
+                node = str(echo["node"])
+                if node in heard:
+                    continue
+                heard.append(node)
+                if source == home:
+                    direct.add(node)
+                reached.append(node)
+        item = dict(origin)
+        item["heard_on"] = [home, *sorted(heard[1:], key=lambda node: rank.get(node, len(rank)))]
+        # A talker on a hub is in that hub, even when other hubs are linked to it.
+        item["hubs"] = [home] if home in hubs else [hub for hub in hubs if hub in direct]
+        item["kerchunk"] = is_kerchunk(origin, kerchunk_seconds, repeaters)
+        found.append(item)
+    found.sort(key=lambda item: item["started"], reverse=True)
+    return found
+
+
+def is_kerchunk(row: Mapping[str, Any], threshold: float = KERCHUNK_SECONDS, repeaters: Collection[str] | None = None) -> bool:
+    """A finished local-receiver key-up shorter than the threshold, on one of ``repeaters`` when given.
+
+    With node roles only a repeater's input can kerchunk; without them, any node's.
+    """
+    if repeaters is not None and str(row.get("node")) not in repeaters:
+        return False
+    return row.get("kind") == "local" and not row.get("live") and float(row.get("seconds") or 0) < threshold
