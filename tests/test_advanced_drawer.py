@@ -15,7 +15,8 @@ from smelite.auth import AuthStore
 from smelite.config import CommandTemplate, NodeConfig, NodeInfo, Settings
 from smelite.monitor import Engine
 from smelite.schedule import Job, ScheduleStore
-from smelite.server import command, guard, schedule_add, schedule_edit, schedule_get, schedule_run, sounds_get
+from smelite.server import (command, guard, schedule_add, schedule_edit, schedule_get, schedule_run, schedule_update,
+                            sounds_get)
 
 HUB, EVENT_1, CANYON = "1993", "1994", "1992"
 TIME = "rpt cmd @ status 12"
@@ -68,6 +69,7 @@ class CommandCase(AioHTTPTestCase):
         app.router.add_get("/api/sounds", sounds_get)
         app.router.add_get("/api/schedule", schedule_get)
         app.router.add_post("/api/schedule", schedule_add)
+        app.router.add_post("/api/schedule/{id}", schedule_update)
         app.router.add_put("/api/schedule/{id}", schedule_edit)
         app.router.add_post("/api/schedule/{id}/run", schedule_run)
         return app
@@ -229,6 +231,40 @@ class HubNetworkScheduleTests(CommandCase):
         self.assertEqual(status, 403)
         self.assertEqual(self.sent, [])
 
+    async def test_an_operator_cannot_resume_or_pause_an_admins_disconnect_all(self):
+        # A resumed job runs as its owner, so this would let an operator run it as the admin.
+        saved = self.job("ada")
+        self.store.set_enabled(saved.id, False)
+        status, data = await self.call("POST", f"/api/schedule/{saved.id}", "op", {"enabled": True})
+        self.assertEqual(status, 403)
+        self.assertIn("admin", data["error"])
+        self.assertFalse(self.store.get(saved.id).enabled)
+        other = self.job("ada", "monitor")
+        status, _ = await self.call("POST", f"/api/schedule/{other.id}", "op", {"enabled": False})
+        self.assertEqual(status, 403)
+        self.assertTrue(self.store.get(other.id).enabled)
+        self.assertEqual([(user, action, result) for user, action, _, result in self.entries()],
+                         [("op", "resume schedule", "refused"), ("op", "pause schedule", "refused")])
+
+    async def test_an_admin_resumes_and_pauses_disconnect_all(self):
+        saved = self.job("ada")
+        self.store.set_enabled(saved.id, False)
+        status, data = await self.call("POST", f"/api/schedule/{saved.id}", "ada", {"enabled": True})
+        self.assertEqual(status, 200, data)
+        self.assertTrue(self.store.get(saved.id).enabled)
+        status, _ = await self.call("POST", f"/api/schedule/{saved.id}", "ada", {"enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(self.store.get(saved.id).enabled)
+
+    async def test_an_operator_still_pauses_and_resumes_a_connect(self):
+        saved = self.job("ada", "connect")
+        status, _ = await self.call("POST", f"/api/schedule/{saved.id}", "op", {"enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(self.store.get(saved.id).enabled)
+        status, _ = await self.call("POST", f"/api/schedule/{saved.id}", "op", {"enabled": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(self.store.get(saved.id).enabled)
+
     async def test_an_operators_old_disconnect_all_job_is_skipped_when_it_runs(self):
         saved = self.job("op")
         result = await self.engine.run_scheduled(saved)
@@ -308,6 +344,15 @@ class StockScheduleTests(CommandCase):
         result = await self.engine.run_scheduled(self.job("op"))
         self.assertTrue(result.startswith("ran"), result)
         self.assertEqual(self.sent, [("1998", "rpt cmd 1998 ilink 6")] * 2)
+
+    async def test_an_operator_pauses_and_resumes_an_admins_disconnect_all(self):
+        saved = self.job("ada", node_id="1998")
+        status, _ = await self.call("POST", f"/api/schedule/{saved.id}", "op", {"enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(self.store.get(saved.id).enabled)
+        status, _ = await self.call("POST", f"/api/schedule/{saved.id}", "op", {"enabled": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(self.store.get(saved.id).enabled)
 
 
 class StockCommandTests(CommandCase):

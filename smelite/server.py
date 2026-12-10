@@ -1679,6 +1679,9 @@ def _schedule_job(request: web.Request):
 async def schedule_update(request: web.Request) -> web.Response:
     engine: Engine = request.app["engine"]
     job = _schedule_job(request)
+    # Fork feature (Advanced drawer): a resumed job runs as its owner, so an
+    # operator must not resume (or pause) an admin's admin-only job.
+    _refuse_advanced(request, request["user"], job.action)
     body = await _json(request)
     enabled = bool(body.get("enabled"))
     engine.schedule.set_enabled(job.id, enabled)
