@@ -3321,6 +3321,7 @@ async function boot() {
   wireDvswitch();
   wireSystem();
   wireAlerts();
+  wireSessions(); // Fork feature (connection history)
   if (state.boot.needs_setup) $("setup-dialog").showModal();
   // A logged-out page on a login-only site would only be refused; login reloads the page.
   if (state.boot.public !== "none" || state.boot.user) connectSocket();

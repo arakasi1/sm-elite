@@ -187,6 +187,11 @@ min_gap_seconds = 2.2
 enabled = yes
 keep_days = 90
 
+[sessions]
+; Connection history: every link's session, with its IP address. Off until you turn it on.
+enabled = no
+keep_days = 90
+
 [admin]
 ; Reload/restart Asterisk, reboot, edit rpt/iax/extensions.conf.
 ; Saving files and power actions go through this root helper and its sudoers rule.

@@ -33,6 +33,7 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
 from .totals import DailyTotals, TotalsStore, zone
+from .sessions import CLASS_METRICS, SessionStore, SessionTracker, parse_allowlist
 from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
 from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
@@ -55,6 +56,9 @@ HEARD_PASSES = 3
 REPEATER_POLL = 0.4
 # Fork feature (daily totals): how often measured transmitter time is saved.
 TOTALS_FLUSH = 60.0
+# Fork feature (connection history): how often allowlists are reread and open sessions saved.
+ALLOWLIST_REFRESH = 300.0
+SESSIONS_FLUSH = 60.0
 
 
 class Hub:
@@ -116,6 +120,8 @@ class Hub:
                 self.remove(ws)
 
     async def publish_node(self, snapshot: dict) -> None:
+        # Fork fix (connection history): link IP addresses never go out on the socket, on any site.
+        snapshot = _without_addresses(snapshot)
         self.snapshots[snapshot["node"]] = snapshot
         await self.publish({"type": "snapshot", "data": snapshot}, only=snapshot["node"])
 
@@ -185,6 +191,17 @@ class Hub:
                 return
 
 
+def _without_addresses(snapshot: dict) -> dict:
+    """A copy of a snapshot without the links' IP addresses: the page never shows them, and anyone may watch.
+
+    Fork feature (connection history): operators read addresses from the sessions API instead.
+    """
+    conns = snapshot.get("conns")
+    if not conns:
+        return snapshot
+    return {**snapshot, "conns": [{key: value for key, value in conn.items() if key != "ip"} for conn in conns]}
+
+
 def _heard_for(nodes: set[str], done: list[dict], live: list[dict]) -> dict:
     """The ``heard`` message for one page: transmissions heard on any node it watches."""
 
@@ -236,6 +253,7 @@ class Engine:
         schedule: ScheduleStore | None = None,
         # Fork feature (daily totals): its store.
         totals: TotalsStore | None = None,
+        sessions: SessionStore | None = None,
     ):
         self.settings = settings
         self.auth = auth
@@ -253,6 +271,9 @@ class Engine:
         self.totals = totals
         self.daily = self._daily(totals)
         self._flushed_at = 0.0
+        self.session_store = sessions
+        self.sessions = self._session_tracker(sessions) if settings.sessions_enabled else None
+        self._allowlists: dict[str, set[str]] = {}
         self.admin = AdminTools(
             settings.admin_enabled or settings.demo,
             settings.admin_config_dir,
@@ -316,6 +337,8 @@ class Engine:
     async def start(self) -> None:
         # Fork feature (daily totals): recount today from Last heard.
         await self.rebuild_totals()
+        # Read the allowlists before the first poll, so the links already up get the right class.
+        await self.refresh_members()
         timeout = aiohttp.ClientTimeout(total=20)
         self.http = aiohttp.ClientSession(timeout=timeout)
         if self.settings.demo:
@@ -333,6 +356,9 @@ class Engine:
             asyncio.create_task(self._directory_loop(), name="directory"),
             asyncio.create_task(self._schedule_loop(), name="schedule"),
         ]
+        # Fork feature (connection history): allowlists, saving and pruning.
+        if self.sessions is not None:
+            self._tasks.append(asyncio.create_task(self._sessions_loop(), name="sessions"))
         for task in self._tasks:
             task.add_done_callback(self._task_done)
 
@@ -362,6 +388,9 @@ class Engine:
         # Fork feature (daily totals).
         if self.totals is not None:
             self.totals.close()
+        if self.session_store is not None:
+            self._flush_sessions()
+            self.session_store.close()
         if self.actions is not None:
             self.actions.close()
         if self.schedule is not None:
@@ -383,12 +412,8 @@ class Engine:
             interval = 1.0
             try:
                 watched = self.hub.wanted()
-                polled = set(watched)
-                if self._recording():
-                    polled |= set(self.settings.monitored_ids())
-                elif watched:
-                    # Hub membership needs every hub and repeater, whichever of them the page shows.
-                    polled |= set(self.network.nodes())
+                # Fork feature (node roles, connection history): the nodes that must be polled, watched or not.
+                polled = self._polled(watched)
                 if not polled:
                     await asyncio.sleep(1)
                     continue
@@ -410,6 +435,16 @@ class Engine:
                 log.exception("poll: cycle failed; retrying in %.0f seconds", LOOP_RETRY)
                 interval = LOOP_RETRY
             await asyncio.sleep(interval)
+
+    def _polled(self, watched: set[str]) -> set[str]:
+        polled = set(watched)
+        # Fork feature (connection history): sessions are recorded with no page open, like Last heard.
+        if self._recording() or self.sessions is not None:
+            polled |= set(self.settings.monitored_ids())
+        elif watched:
+            # Hub membership needs every hub and repeater, whichever of them the page shows.
+            polled |= set(self.network.nodes())
+        return polled
 
     def _poll_interval(self, polled: set[str]) -> float:
         interval = 1.0
@@ -455,6 +490,8 @@ class Engine:
             if self.network.active and node_id in self.network.nodes():
                 await self.hub.publish_network_view(self.network.live_view(time.time()))
             await self._record(snapshot)
+            # Fork feature (connection history).
+            self._track_sessions(snapshot)
             if cfg is not None and node_id == cfg.node and node_id in watched:
                 for voter_node in cfg.voters:
                     payload = await self._poll_voter(voter_node)
@@ -543,6 +580,91 @@ class Engine:
             log.warning("daily totals: could not read today's counters: %s", exc)
             return
         await self.hub.publish_today(payload)
+
+    # Fork feature (connection history): sessions per link, their class, and counts by class in the daily totals.
+
+    def _session_tracker(self, store: SessionStore | None) -> SessionTracker | None:
+        if store is None:
+            return None
+        partners = {node for node, info in self.network.repeaters.items() if info.operator}
+        return SessionTracker(store, self.settings.display_order(), self.network.hubs, partners)
+
+    def _track_sessions(self, snapshot: dict) -> None:
+        if self.sessions is None:
+            return
+        try:
+            opened = self.sessions.observe(snapshot, time.time())
+        except sqlite3.Error as exc:
+            log.warning("connection history: could not record links on %s: %s", snapshot.get("node"), exc)
+            return
+        if not opened or self.daily is None:
+            return
+        counts: dict[tuple[str, str, str], float] = {}
+        for item in opened:
+            key = (self.daily.day(item["connected"]), item["node"], CLASS_METRICS[item["class"]])
+            counts[key] = counts.get(key, 0) + 1
+        try:
+            self.daily.store.add(counts)
+        except sqlite3.Error as exc:
+            log.warning("daily totals: could not count sessions: %s", exc)
+
+    def _member_nodes(self) -> list[str]:
+        """Whose allowlists make a Member: the hubs', or with no roles every node's."""
+        return list(self.network.hubs) or self.settings.monitored_ids()
+
+    async def refresh_members(self) -> None:
+        """Reread the allowlists; a node that can't be read keeps its last list."""
+        if self.sessions is None:
+            return
+        for node in self._member_nodes():
+            if self.settings.demo:
+                listed = {*demo.demo_network.ALLOWLIST.get(node, ()), *self._demo_access.get(("allowlist", node), {})}
+                self._allowlists[node] = {entry.upper() for entry in listed}
+                continue
+            try:
+                raw = await self.run_command(access.show_command("allow", node), node)
+            except (AmiError, ValueError) as exc:
+                log.warning("connection history: could not read allowlist/%s: %s", node, exc)
+                continue
+            if raw.startswith("Error:"):
+                log.warning("connection history: could not read allowlist/%s: %s", node, raw[7:])
+                continue
+            self._allowlists[node] = parse_allowlist(raw, node)
+        self.sessions.members = set().union(*self._allowlists.values())
+
+    def _flush_sessions(self) -> None:
+        if self.sessions is None:
+            return
+        try:
+            self.sessions.flush()
+        except sqlite3.Error as exc:
+            log.warning("connection history: could not save open sessions: %s", exc)
+
+    def reload_sessions(self) -> None:
+        """Pick up the open sessions from the store again, after a settings restore replaced it."""
+        if self.sessions is not None:
+            self.sessions.reload()
+
+    async def _sessions_loop(self) -> None:
+        read_at = time.monotonic()
+        flushed_at = pruned_at = 0.0
+        while not self.stop.is_set():
+            now = time.monotonic()
+            try:
+                if now - read_at >= ALLOWLIST_REFRESH:
+                    read_at = now
+                    await self.refresh_members()
+                if now - flushed_at >= SESSIONS_FLUSH:
+                    flushed_at = now
+                    self._flush_sessions()
+                if now - pruned_at >= 3600:
+                    pruned_at = now
+                    removed = self.session_store.prune()
+                    if removed:
+                        log.info("connection history: removed %d sessions older than %d days", removed, self.session_store.keep_days)
+            except Exception:
+                log.exception("connection history: upkeep failed; retrying")
+            await asyncio.sleep(5)
 
     def _prune(self) -> None:
         now = time.time()

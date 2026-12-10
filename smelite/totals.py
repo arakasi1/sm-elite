@@ -26,13 +26,15 @@ from .store import SQLiteStore
 
 NODE_METRICS = ("keyups", "kerchunks", "talk_seconds", "tx_seconds")
 HUB_METRICS = ("transmissions", "transmission_seconds", "outside_talkers")
-COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers"}
+# Fork feature (connection history): sessions per class, on the node they're on, by the day they connected.
+SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_member", "sessions_guest")
+COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", *SESSION_METRICS}
 # Distinct per day, so they can't be summed over days; ranges give the busiest day.
 PEAKS = {"outside_talkers"}
 PERIODS = ("day", "week", "month", "year")
 MAX_RANGE_DAYS = 3660
-# The rebuild recomputes the rest from Last heard; transmitter time lives only here.
-KEPT_ON_REBUILD = ("tx_seconds",)
+# The rebuild recomputes the rest from Last heard; transmitter time and session counts live only here.
+KEPT_ON_REBUILD = ("tx_seconds", *SESSION_METRICS)
 # Polls further apart than this say nothing about the transmitter in between.
 TX_GAP = 5.0
 # How far before midnight the rebuild reads, so echoes find origins that started just before.

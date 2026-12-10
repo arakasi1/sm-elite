@@ -12,6 +12,7 @@
 | `[database]` | `url`, `file`, `private` (your own node names, see [Private node names](node-names.md)), `refresh_minutes` for the AllStar node directory |
 | `[stats]` | `enabled`, `min_gap_seconds` between AllStar per-node stats request starts (default 2.2, floor 2.0, max 60, non-finite falls back to the default; ASL allows 30/minute/IP) |
 | `[history]` | `enabled`, `keep_days` for last heard (default 90; older installs have `30` written in), `kerchunk_seconds` (default 1.5, see [Last heard](last-heard.md#kerchunks)), `timezone` for [daily totals](last-heard.md#daily-totals) (blank: the system's), `action_days` for the [action log](action-log.md) (default 90) |
+| `[sessions]` | `enabled` (default `no`) and `keep_days` (default 90) for [connection history](connection-history.md), which stores the IP address of every link |
 | `[admin]` | `enabled`, `config_dir` (`/etc/asterisk`), `log_file`, `helper` |
 | `[sounds]` | `directory`, `voices` (Piper `.onnx` models), `piper`, `sox`, `max_chars` (see [Announce](announce.md)) |
 | `[system]` | `services` to show on the System page |

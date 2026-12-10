@@ -109,6 +109,9 @@ class Settings:
     action_days: int = 90
     kerchunk_seconds: float = 1.5
     timezone: str = ""
+    # Fork feature (connection history): off, since it stores visitors' IP addresses.
+    sessions_enabled: bool = False
+    sessions_days: int = 90
     admin_enabled: bool = False
     admin_config_dir: Path = Path("/etc/asterisk")
     admin_log_file: Path = Path("/var/log/asterisk/messages.log")
@@ -353,6 +356,10 @@ def load_settings(path: Path) -> Settings:
         settings.timezone = timezone
     except (ZoneInfoNotFoundError, ValueError):
         log.warning("[history] timezone %r is not a known time zone; using the system's", timezone)
+
+    sessions = parser["sessions"] if parser.has_section("sessions") else {}
+    settings.sessions_enabled = sessions.get("enabled", "no").strip().lower() in {"yes", "true", "1"}
+    settings.sessions_days = max(1, int(sessions.get("keep_days", settings.sessions_days)))
 
     admin = parser["admin"] if parser.has_section("admin") else {}
     settings.admin_enabled = admin.get("enabled", "no").strip().lower() in {"yes", "true", "1"}

@@ -17,6 +17,7 @@ from .config import NodeConfig, load_settings
 from .history import HistoryStore
 from .monitor import Engine
 from .schedule import ScheduleStore
+from .sessions import SessionStore
 from .server import create_app
 from .totals import TotalsStore
 
@@ -72,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     schedule = ScheduleStore(settings.data_dir / "schedule.db")
     # Fork feature (daily totals): its store.
     totals = TotalsStore(settings.data_dir / "totals.db")
-    engine = Engine(settings, auth, directory, history, actions, schedule, totals)
+    # Always opened, so settings backups match between sites with it on and off; only recording is switched.
+    sessions = SessionStore(settings.data_dir / "sessions.db", settings.sessions_days)
+    engine = Engine(settings, auth, directory, history, actions, schedule, totals, sessions)
     app = create_app(engine)
     web.run_app(
         app, host=settings.listen, port=settings.port,

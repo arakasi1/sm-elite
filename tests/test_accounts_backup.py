@@ -16,6 +16,7 @@ from smelite.admin import AdminTools
 from smelite.auth import AuthStore
 from smelite.history import HistoryStore
 from smelite.schedule import Job, ScheduleStore
+from smelite.sessions import SessionStore
 from smelite.totals import TotalsStore
 from smelite.server import (
     account_password,
@@ -150,6 +151,7 @@ class EndpointTests(AioHTTPTestCase):
         (conf / "nodes.ini").write_text("[1998]\n")
         self.recorded = []
         self.rebuilt = 0
+        self.reloaded = 0
         auth = AuthStore(root / "smelite.db")
         auth.create_user("ada", "long-password", "admin")
         auth.create_user("op", "long-password", "operator")
@@ -161,6 +163,8 @@ class EndpointTests(AioHTTPTestCase):
             actions=ActionLog(root / "actions.db"),
             totals=TotalsStore(root / "totals.db"),
             rebuild_totals=self.rebuild_totals,
+            session_store=SessionStore(root / "sessions.db"),
+            reload_sessions=self.reload_sessions,
             admin=AdminTools(True, root, root / "messages", "", demo=True, smelite_dir=conf),
             login_failures={},
             record=lambda user, action, **fields: self.recorded.append((user, action, fields.get("detail", ""))),
@@ -178,12 +182,16 @@ class EndpointTests(AioHTTPTestCase):
 
     async def asyncTearDown(self):
         await super().asyncTearDown()
-        for store in (self.engine.auth, self.engine.schedule, self.engine.history, self.engine.actions, self.engine.totals):
+        for store in (self.engine.auth, self.engine.schedule, self.engine.history, self.engine.actions, self.engine.totals,
+                      self.engine.session_store):
             store.close()
         self.tmp.cleanup()
 
     async def rebuild_totals(self):
         self.rebuilt += 1
+
+    def reload_sessions(self):
+        self.reloaded += 1
 
     async def post(self, path, token, **kwargs):
         return await self.client.post(path, headers={"X-Token": token}, **kwargs)
@@ -267,9 +275,11 @@ class EndpointTests(AioHTTPTestCase):
 
     async def test_backup_and_restore_carry_the_daily_totals(self):
         self.engine.totals.add({("2026-12-09", "1998", "keyups"): 14})
+        self.engine.session_store.insert("1998", "1981", "Home station", "198.51.100.30", "guest", "IN", 1000.0, 1000.0)
         response = await self.post("/api/admin/settings-backup", self.ada, json={"password": "long-password"})
         blob = await response.read()
         self.engine.totals.add({("2026-12-09", "1998", "keyups"): 5, ("2026-12-10", "1998", "keyups"): 1})
+        self.engine.session_store.insert("1998", "1982", "", None, "guest", "IN", 2000.0, 2000.0)
 
         form = FormData()
         form.add_field("password", "long-password")
@@ -278,8 +288,11 @@ class EndpointTests(AioHTTPTestCase):
         result = await self.post("/api/admin/settings-restore", self.ada, data=form)
         body = await result.json()
         self.assertEqual(result.status, 200, body)
-        self.assertEqual(body["restored"], ["last heard, daily totals and the action log"])
+        self.assertEqual(body["restored"], ["last heard, daily totals, connection history and the action log"])
         self.assertEqual(self.engine.totals.rows("2026-01-01", "2026-12-31"), [("2026-12-09", "1998", "keyups", 14.0)])
+        # Connection history travels with them, and the open sessions are read again.
+        self.assertEqual([row["remote"] for row in self.engine.session_store.find()], ["1981"])
+        self.assertEqual(self.reloaded, 1)
         # Today is recounted from the restored Last heard.
         self.assertEqual(self.rebuilt, 1)
 

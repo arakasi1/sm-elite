@@ -30,6 +30,7 @@ from .commands import NODE_RE, CommandError, action_command, check_command, refu
 from .favorites import Favorite, add_favorite, list_files, load_file, remove_favorite, save_file
 from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
+from .sessions import CLASSES as SESSION_CLASSES, PRIVATE as SESSION_PRIVATE, STATES as SESSION_STATES, public_view
 from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
@@ -83,6 +84,8 @@ def create_app(engine: Engine) -> web.Application:
     app.router.add_get("/api/heard", heard)
     # Fork feature (daily totals).
     app.router.add_get("/api/totals", totals)
+    app.router.add_get("/api/sessions", sessions_list)
+    app.router.add_get("/api/sessions.csv", sessions_csv)
     app.router.add_get("/api/directory", directory_search)
     app.router.add_get("/api/access", access_get)
     app.router.add_post("/api/access", access_post)
@@ -329,9 +332,9 @@ async def icon(request: web.Request) -> web.StreamResponse:
 
 
 # Fork feature (repeater strip): network.js and network.css hold the hub layout;
-# (manager verbs) verbs.js and verbs.css its controls.
+# (manager verbs) verbs.js and verbs.css its controls; (connection history) sessions.js its page.
 ASSETS = (
-    "js/theme.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/app.js",
+    "js/theme.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/sessions.js", "js/app.js",
     "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css",
 )
 
@@ -394,6 +397,7 @@ async def bootstrap(request: web.Request) -> web.Response:
         "nodes": nodes,
         # Fork feature (node roles): whether the hub layout is on.
         "network": settings.has_roles(),
+        "sessions": engine.sessions is not None,
         "groups": [
             # Fork feature (node roles): config order once roles are set.
             {"name": group.name, "nodes": sorted(group.nodes, key=settings.display_key), "system": group.system}
@@ -891,6 +895,89 @@ async def totals(request: web.Request) -> web.Response:
     return web.json_response({"enabled": True, "timezone": engine.settings.timezone or _local_zone(), "today": today, **found})
 
 
+# Fork feature (connection history): public like Last heard, but only operators and admins get IP addresses.
+
+SESSION_COLUMNS = (
+    "connected", "disconnected", "seconds", "on", "node", "description", "class", "direction", "keyups",
+    "talk_seconds",
+)
+
+
+def _session_filters(request: web.Request) -> dict:
+    """The connection history filters: hours back, node it's on, class, active or ended, and search words."""
+    engine: Engine = request.app["engine"]
+    query = request.query
+    filters: dict = {"query": query.get("q", "")[:200], "private": _sees_private(request)}
+    if query.get("hours"):
+        filters["since"] = _hours_since(request)
+    if query.get("node"):
+        if query["node"] not in engine.settings.monitored_ids():
+            raise ValueError(f"unknown node {query['node'][:20]}")
+        filters["node"] = query["node"]
+    if query.get("class"):
+        if query["class"] not in SESSION_CLASSES:
+            raise ValueError(f"class must be one of {', '.join(SESSION_CLASSES)}")
+        filters["cls"] = query["class"]
+    if query.get("state"):
+        if query["state"] not in SESSION_STATES:
+            raise ValueError(f"state must be one of {', '.join(SESSION_STATES)}")
+        filters["state"] = query["state"]
+    return filters
+
+
+def _sees_private(request: web.Request) -> bool:
+    return _require(request, "operator") is not None
+
+
+async def sessions_list(request: web.Request) -> web.Response:
+    """Fork feature (connection history): matching sessions, with IP addresses only for those who may see them."""
+    engine: Engine = request.app["engine"]
+    if engine.sessions is None:
+        return web.json_response({"enabled": False, "items": []})
+    try:
+        limit = int(request.query.get("limit", "500"))
+    except ValueError as exc:
+        raise ValueError("limit must be a number") from exc
+    filters = _session_filters(request)
+    private = filters["private"]
+    store = engine.session_store
+    return web.json_response({
+        "enabled": True,
+        "keep_days": store.keep_days,
+        "private": private,
+        "total": store.count(**filters),
+        "items": [public_view(item, private) for item in store.find(limit, **filters)],
+    })
+
+
+async def sessions_csv(request: web.Request) -> web.Response:
+    """Fork feature (connection history): every matching session as CSV, private fields as for the list."""
+    engine: Engine = request.app["engine"]
+    if engine.sessions is None:
+        return web.json_response({"error": "connection history is off"}, status=404)
+    filters = _session_filters(request)
+    private = filters["private"]
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(SESSION_COLUMNS + (SESSION_PRIVATE if private else ()))
+
+    def stamp(value: float | None) -> str:
+        return "Active" if value is None else datetime.fromtimestamp(value).astimezone().isoformat(timespec="seconds")
+
+    for item in engine.session_store.export(**filters):
+        item = public_view(item, private)
+        texts = (item["node"], item["remote"], item["desc"], item["class"], item["direction"])
+        row = [stamp(item["connected"]), stamp(item["disconnected"]), item["seconds"], *(_csv_cell(text) for text in texts),
+               item["keyups"], item["talk_seconds"]]
+        writer.writerow(row + [_csv_cell(item.get(key) or "") for key in SESSION_PRIVATE if private])
+    name = f"sm-elite-connections-{time.strftime('%Y%m%d-%H%M')}.csv"
+    return web.Response(
+        text=out.getvalue(),
+        content_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
+
+
 def _local_zone() -> str:
     return datetime.now().astimezone().tzname() or ""
 
@@ -1322,6 +1409,7 @@ def _stores(engine: Engine) -> dict:
         "actions.db": engine.actions,
         # Fork feature (daily totals): in the history part.
         "totals.db": engine.totals,
+        "sessions.db": engine.session_store,
     }
     return {name: store for name, store in found.items() if store is not None}
 
@@ -1405,8 +1493,10 @@ async def settings_restore(request: web.Request) -> web.Response:
         if "accounts" in wanted:
             restored.append(f"{archive.users} users and {archive.jobs} scheduled actions")
         if "history" in wanted:
-            restored.append("last heard, daily totals and the action log")
+            # Fork feature (daily totals, connection history): recount and reload after a restore.
+            restored.append("last heard, daily totals, connection history and the action log")
             await engine.rebuild_totals()
+            engine.reload_sessions()
         source = f"{archive.manifest.get('host') or 'unknown host'}, {archive.manifest.get('created') or 'unknown date'}"
     _log(request, "restore settings backup", detail=f"from {source}: {', '.join(restored)}")
     restart = await engine.admin.restart_dashboard(user.name) if "config" in wanted else ""

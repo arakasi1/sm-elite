@@ -54,6 +54,9 @@ IPS = {
     MONITOR: "198.51.100.31", APP: "203.0.113.40", EVENT_GUEST: "198.51.100.32", VISITOR: "198.51.100.33",
 }
 
+# Fork feature (connection history): the hub's allowlist, so the demo has Members.
+ALLOWLIST = {HUB: (OUTSIDE, APP)}
+
 VARS = {
     HUB: {"cpu_temp": "44.8", "cpu_load": "0.21", "DISK": "27%"},
     RIDGE: {"cpu_temp": "52.3", "DISK": "33%"},
