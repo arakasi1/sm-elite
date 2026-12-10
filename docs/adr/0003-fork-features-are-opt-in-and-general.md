@@ -1,0 +1,22 @@
+# 3. Fork features are opt-in and general
+
+Date: 2026-12-09. Status: accepted. Issue: #25.
+
+## Context
+
+The fork's rework (#25) began as a DARC dashboard. Upstream doesn't take issues or PRs from us, but it cherry-picked five of our fix commits as they were into 0.2.24. Features built so any SM-Elite site could use them help other clubs, keep our merges small, and stay pickable.
+
+## Decision
+
+- **No site-specific names, numbers or colours in code.** DARC's labels, roles, allowlist and branding live in config and in repeater-lab. Demos use made-up names and private node numbers.
+- **A site that configures nothing sees no change.** The hub layout and manager verbs switch on when nodes have a `role`; with none, the page is today's. The stock demo (nodes 1998 and 1999) stays as the check.
+- **Defaults follow cost and privacy.** Cheap features that only show a difference where it matters are on: Last heard merged by origin, short key-ups kept and tagged, daily totals. Anything that stores visitors' data or fetches from the internet is off until a site turns it on: connection history, and the ISP database download.
+- **General terms.** Config and code say `hub` and `repeater`, the AllStar terms; `exclusive` and `control` cover networks unlike ours.
+- **Branding goes through generic hooks:** a built-in light theme, an optional site stylesheet, and custom themes that can carry a font, not a branded theme.
+- **Pickable commits:** one self-contained commit per feature, with its setting, docs and tests, listed on a "Fork features" docs page. Nothing is filed upstream.
+
+## Consequences
+
+- Some features take a little more design (settings, two control modes, `exclusive = no`) than a DARC-only version would.
+- Every ticket's tests include the no-roles case.
+- If upstream wants a feature, it can take that feature's commits without our branding.

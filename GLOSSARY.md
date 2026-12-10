@@ -1,12 +1,12 @@
 # Glossary
 
-Terms for the fork's network view (issue #25). The DARC hub is the first network it models.
+Terms for the fork's network view (issue #25). The DARC network is the first it models, but the terms are general (ADR 0003).
 
-**Room**
-: A node that others join: the hub (603210), Event 1 (603214), Event 2 (603215). Anyone allowed may connect to a room. Set with `role = room` in `nodes.ini`.
+**Hub**
+: A node that others join, often with no radio of its own. On the DARC network: the club hub (603210), Event 1 (603214) and Event 2 (603215), which the club calls *rooms*; the page shows each hub's label, so managers never see the word. Set with `role = hub` in `nodes.ini`.
 
 **Repeater**
-: A node with a radio that sits in one room at a time and isn't connected to directly by outsiders: Webb Hill, Utah Hill, Toquerville, and ZDL's 57278. Set with `role = repeater`. Which room it's in is never configured; it's read from its live links.
+: A node with a radio that joins hubs and isn't connected to directly by outsiders: Webb Hill, Utah Hill, Toquerville, and ZDL's 57278. Set with `role = repeater`. Which hub it's in is never configured; it's read from its live links.
 
 **Operator** (of a repeater)
 : The group that owns a third-party repeater, such as ZDL. Shown as a tag; makes its sessions class Partner. Not to be confused with SM-Elite's *operator* login role.
@@ -30,7 +30,13 @@ Terms for the fork's network view (issue #25). The DARC hub is the first network
 : Who a session belongs to: Club (our own nodes), Partner (a repeater with an operator tag), Member (in the hub's allowlist), Guest (everyone else).
 
 **Move**
-: Put a repeater into a room (or onto an outside node), replacing its current link: connect the new one, confirm it, then drop the old one.
+: Put a repeater into a hub (or onto an outside node), replacing its current link: connect the new one, confirm it, then drop the old one.
 
 **Talk time / TX time**
 : Talk time is how long a repeater's receiver was keyed by RF. TX time is how long it transmitted for any reason, network audio and IDs included.
+
+**Exclusive**
+: A repeater setting (`exclusive = yes`, the default): the repeater sits in at most one hub, so Move replaces its link. With `no` it may sit in several hubs, and Move is offered as Add.
+
+**Control mode**
+: How a Move reaches a repeater (`control =`): `direct`, the default, sends the link commands to the repeater's own AMI login, or to `allstar-ami-gate`, which presents an AMI port; `hub` has the hubs dial and drop the repeater instead, for repeaters the dashboard can only read.
