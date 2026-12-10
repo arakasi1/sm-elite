@@ -11,7 +11,7 @@ its class:
   partner repeater is classed like anywhere else.
 - Club: the far end is another node this dashboard watches.
 - Member: the far end is in an allowlist (``allowlist/<hub>``), node or callsign, exact match.
-- Guest: everyone else.
+- Visitor: everyone else.
 
 A link between two watched nodes shows on both, so it is kept once: on the
 hub end, or with no hub (or two) on the node that comes first in config order.
@@ -38,8 +38,8 @@ from .store import SQLiteStore
 
 log = logging.getLogger(__name__)
 
-CLUB, PARTNER, MEMBER, GUEST = "club", "partner", "member", "guest"
-CLASSES = (CLUB, PARTNER, MEMBER, GUEST)
+CLUB, PARTNER, MEMBER, VISITOR = "club", "partner", "member", "visitor"
+CLASSES = (CLUB, PARTNER, MEMBER, VISITOR)
 # Daily totals metric per class (``totals.SESSION_METRICS``), counted on the day a session connected.
 CLASS_METRICS = {name: f"sessions_{name}" for name in CLASSES}
 STATES = ("active", "ended")
@@ -79,7 +79,7 @@ def classify(node: str, remote: str, watched: Iterable[str], partners: Iterable[
         return CLUB
     if remote.upper() in members:
         return MEMBER
-    return GUEST
+    return VISITOR
 
 
 def _elapsed(value: Any) -> float | None:
@@ -144,7 +144,7 @@ class SessionStore(SQLiteStore):
                 remote TEXT NOT NULL,
                 desc TEXT NOT NULL DEFAULT '',
                 ip TEXT,
-                class TEXT NOT NULL DEFAULT 'guest',
+                class TEXT NOT NULL DEFAULT 'visitor',
                 direction TEXT NOT NULL DEFAULT '',
                 connected REAL NOT NULL,
                 disconnected REAL,

@@ -167,41 +167,41 @@ class SessionStatsTests(StatsApiCase):
         self.totals.add({(day, node, f"sessions_{cls}"): 1})
 
     async def test_sessions_by_class_are_summed_over_the_period(self):
-        self.session("1981", "guest", "2026-12-07")
-        self.session("1981", "guest", "2026-12-08")
+        self.session("1981", "visitor", "2026-12-07")
+        self.session("1981", "visitor", "2026-12-08")
         self.session("1982", "member", "2026-12-09")
-        self.session("1981", "guest", "2026-12-01")
+        self.session("1981", "visitor", "2026-12-01")
         body = await self.get("period=week")
-        self.assertEqual((body["current"]["total"][HUB]["sessions_guest"], body["current"]["total"][HUB]["sessions_member"]),
+        self.assertEqual((body["current"]["total"][HUB]["sessions_visitor"], body["current"]["total"][HUB]["sessions_member"]),
                          (2, 1))
-        self.assertEqual(body["previous"]["total"][HUB]["sessions_guest"], 1)
+        self.assertEqual(body["previous"]["total"][HUB]["sessions_visitor"], 1)
 
     async def test_busiest_outside_talkers_on_each_hub_in_the_period(self):
-        self.session("1981", "guest", "2026-12-07", talks=(20.0, 30.0))
-        self.session("1981", "guest", "2026-12-09", talks=(15.0,))
+        self.session("1981", "visitor", "2026-12-07", talks=(20.0, 30.0))
+        self.session("1981", "visitor", "2026-12-09", talks=(15.0,))
         self.session("N0APP", "member", "2026-12-08", talks=(90.0,), desc="Direct client")
-        self.session("1983", "guest", "2026-12-08")  # linked, never talked
+        self.session("1983", "visitor", "2026-12-08")  # linked, never talked
         self.session("1991", "club", "2026-12-08", talks=(300.0,))  # our own node, not an outsider
         self.session("1996", "partner", "2026-12-08", talks=(300.0,))
-        self.session("60000", "guest", "2026-12-04", talks=(500.0,))  # last week
-        self.session("61000", "guest", "2026-12-08", talks=(500.0,), node=RIDGE)  # not on a hub
+        self.session("60000", "visitor", "2026-12-04", talks=(500.0,))  # last week
+        self.session("61000", "visitor", "2026-12-08", talks=(500.0,), node=RIDGE)  # not on a hub
         talkers = (await self.get("period=week"))["talkers"]
         self.assertEqual((talkers["enabled"], talkers["keep_days"]), (True, 90))
         self.assertEqual(list(talkers["nodes"]), [HUB])
         self.assertEqual(talkers["nodes"][HUB], [
             {"remote": "N0APP", "desc": "Direct client", "class": "member", "sessions": 1, "keyups": 1, "talk_seconds": 90.0},
-            {"remote": "1981", "desc": "Station 1981", "class": "guest", "sessions": 2, "keyups": 3, "talk_seconds": 65.0},
+            {"remote": "1981", "desc": "Station 1981", "class": "visitor", "sessions": 2, "keyups": 3, "talk_seconds": 65.0},
         ])
 
     async def test_a_talker_counts_every_session_and_shows_its_latest_name(self):
-        self.session("1981", "guest", "2026-12-07", talks=(20.0,), desc="Old name")
+        self.session("1981", "visitor", "2026-12-07", talks=(20.0,), desc="Old name")
         self.session("1981", "member", "2026-12-09", desc="New name")  # linked again, never talked
         self.assertEqual((await self.get("period=week"))["talkers"]["nodes"][HUB], [
             {"remote": "1981", "desc": "New name", "class": "member", "sessions": 2, "keyups": 1, "talk_seconds": 20.0},
         ])
 
     async def test_nobody_sees_an_address_on_the_stats_page(self):
-        self.session("1981", "guest", "2026-12-07", talks=(20.0,), ip="198.51.100.77", isp="Example Telecom")
+        self.session("1981", "visitor", "2026-12-07", talks=(20.0,), ip="198.51.100.77", isp="Example Telecom")
         for role in (None, "viewer", "operator", "admin"):
             response = await self.fetch("period=week", role)
             text = await response.text()
@@ -214,7 +214,7 @@ class SessionStatsTests(StatsApiCase):
 
     async def test_talkers_say_when_connection_history_is_off(self):
         self.engine.sessions = None
-        self.session("1981", "guest", "2026-12-07", talks=(20.0,))
+        self.session("1981", "visitor", "2026-12-07", talks=(20.0,))
         self.assertEqual((await self.get("period=week"))["talkers"], {"enabled": False})
 
 
@@ -266,7 +266,7 @@ class StockStatsTests(StatsApiCase):
         self.engine.sessions = object()  # connection history on
         self.engine.daily.count([keyup("1999", "2026-12-08")], [])
         connected = at("2026-12-08T09:00:00")
-        found = self.sessions.insert("1998", "27339", "Station", "192.0.2.9", "guest", "IN", connected, connected)
+        found = self.sessions.insert("1998", "27339", "Station", "192.0.2.9", "visitor", "IN", connected, connected)
         self.sessions.add_keyup(found, 12.0)
         body = await self.get("period=week")
         self.assertEqual(body["current"]["total"]["1999"]["keyups"], 1)

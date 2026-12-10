@@ -32,7 +32,7 @@ Traffic follows a one-minute script: RF key-ups on the repeaters that echo acros
 
 Its `nodes.ini` gives every node a `role` and `label` (the event hubs through hostless sections, see [Configuration](configuration.md#node-roles-labels-and-operators)), so the page shows the repeater strip and hub cards: Hub, Event 1 and Event 2 (collapsed to one line while it is empty), with Ridge Hill, Mesa Peak and Canyon Point in the hub. An RF key-up lights that tile's RX and "TX Repeating" and the other tiles' "TX Network"; Canyon Point's ID lights "TX ID". Valley always has its full card, because its home hub link is an extra link, and reads "Not in a hub" in red while it is unlinked.
 
-[Connection history](connection-history.md) is on in this demo (the **Connections** button); the hub's simulated allowlist lists 1981 and N0APP, so they are Members, Valley is a Partner, the repeaters are Club and the rest Guests.
+[Connection history](connection-history.md) is on in this demo (the **Connections** button); the hub's simulated allowlist lists 1981 and N0APP, so they are Members, Valley is a Partner, the repeaters are Club and the rest Visitors.
 
 It keeps its users and history in `data/hub-demo/`, apart from the stock demo's. Run it on another port with `--port` to keep both open.
 

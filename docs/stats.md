@@ -16,7 +16,7 @@ Everything comes from the daily totals, so a year costs a few hundred stored row
 Sessions by class and the busiest outside talkers come from [connection history](connection-history.md), so they need `[sessions] enabled = yes`. With it off, each hub says so.
 
 - **Sessions by class** are counted on the day each session connected.
-- **Busiest outside talkers** are the guests and members on each hub, ranked by talk time, from the sessions that connected in the period (a link that came up before the period started isn't in it). Club and partner sessions are the site's own nodes and partner repeaters, so they aren't listed. Up to 10 per hub, each with its sessions in the period (talking or not), key-ups and talk time, under its latest description and class. Without roles, each node gets its own list.
+- **Busiest outside talkers** are the visitors and members on each hub, ranked by talk time, from the sessions that connected in the period (a link that came up before the period started isn't in it). Club and partner sessions are the site's own nodes and partner repeaters, so they aren't listed. Up to 10 per hub, each with its sessions in the period (talking or not), key-ups and talk time, under its latest description and class. Without roles, each node gets its own list.
 - Connection history keeps sessions for `[sessions] keep_days` (90 by default), so the list for an older period, or a whole year, covers only what is still kept. The page says so.
 - **No addresses:** the list shows the node number or callsign and its description, never an IP address or ISP, to anyone, operators and admins included. Use the Connections page for those.
 

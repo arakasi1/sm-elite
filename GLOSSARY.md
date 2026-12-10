@@ -23,11 +23,14 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Kerchunk**
 : An RF key-up on a repeater shorter than the kerchunk threshold (1.5 s by default). Counted and tagged, not dropped.
 
+**Visitor**
+: The session class for everyone who is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
+
 **Session**
 : One link from connect to disconnect, with its IP, ISP, class, key-ups and talk time.
 
 **Class**
-: Who a session belongs to: Club (our own nodes), Partner (a repeater with an operator tag), Member (in the hub's allowlist), Guest (everyone else).
+: Who a session belongs to: Club (our own nodes), Partner (a repeater with an operator tag), Member (in the hub's allowlist), Visitor (everyone else).
 
 **Move**
 : Put a repeater into a hub (or onto an outside node), replacing its current link: connect the new one, confirm it, then drop the old one.

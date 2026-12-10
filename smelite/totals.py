@@ -27,7 +27,7 @@ from .store import SQLiteStore
 NODE_METRICS = ("keyups", "kerchunks", "talk_seconds", "tx_seconds")
 HUB_METRICS = ("transmissions", "transmission_seconds", "outside_talkers")
 # Fork feature (connection history): sessions per class, on the node they're on, by the day they connected.
-SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_member", "sessions_guest")
+SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_member", "sessions_visitor")
 COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", *SESSION_METRICS}
 # Distinct per day, so they can't be summed over days; ranges give the busiest day.
 PEAKS = {"outside_talkers"}

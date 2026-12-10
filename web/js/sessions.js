@@ -1,7 +1,7 @@
 // Fork feature (connection history). With [sessions] enabled, a Connections
 // button in the header opens every link's session: who, on which node, when it
 // connected and dropped, key-ups and talk time, and its class (Club, Partner,
-// Member, Guest). The server leaves IP addresses out for anyone below operator,
+// Member, Visitor). The server leaves IP addresses out for anyone below operator,
 // so this page shows the IP column only when the response carries it.
 // Fork feature (ISP lookup): operators also get an ISP column, with DB-IP's
 // credit under the table, when the site has the ISP database (or rows saved
@@ -15,7 +15,7 @@ const SESSION_RANGES = [
   ["1", "Past hour"], ["3", "Past 3 hours"], ["12", "Past 12 hours"], ["24", "Past 24 hours"],
   ["48", "Past 48 hours"], ["168", "Past 7 days"], ["2160", "Past 90 days"],
 ];
-const SESSION_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["guest", "Guest"]];
+const SESSION_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["visitor", "Visitor"]];
 const SESSION_CLASS_LABEL = Object.fromEntries(SESSION_CLASSES);
 
 function wireSessions() {

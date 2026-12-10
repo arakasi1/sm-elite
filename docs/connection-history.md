@@ -24,7 +24,7 @@ Restart the service. While it is on, every configured node is polled all the tim
 | Connected | When the link came up: the time of the poll that first saw it, less the link's own elapsed time. A link still connecting (or retrying a node that doesn't answer) is not a session until it is established |
 | Disconnected | The last poll that still listed the link, or **Active** while it is up |
 | Key-ups, Talk | Key-ups heard from that link during the session, and their total length. Counted whether or not Last heard is on |
-| Class | Club, Partner, Member or Guest (below) |
+| Class | Club, Partner, Member or Visitor (below) |
 | IP | The address from the node's link list. Operators and admins only |
 | ISP | Who owns the address's network, from an offline database ([below](#isp)). Operators and admins only, and only once the site has the database |
 
@@ -37,7 +37,7 @@ Each session gets its class when it starts, in this order:
 1. **Partner**: the far end is a repeater with an `operator` tag in `nodes.ini`. A node linked into a partner repeater is classed by the rules below, like anywhere else.
 2. **Club**: the far end is another node SM-Elite watches.
 3. **Member**: the far end's node number or callsign is in an allowlist (`allowlist/<node>` in the Asterisk database, as the **Who can connect** dialog edits). With node roles, the allowlists of the nodes with `role = hub` are read; with no roles, every configured node's. Matches are exact (a callsign is compared without regard to case). The lists are read at startup and every 5 minutes; a list that can't be read keeps its last contents. With no allowlist there are simply no Members.
-4. **Guest**: everyone else.
+4. **Visitor**: everyone else.
 
 ### Restarts and lost nodes
 
@@ -66,11 +66,11 @@ Since this feature, link addresses are no longer sent over the page's live conne
 
 ## Daily totals
 
-Each new session adds one to its node's [daily totals](last-heard.md#daily-totals), on the day it connected, as `sessions_club`, `sessions_partner`, `sessions_member` or `sessions_guest`. A session carried on after a restart is not counted again, and the counts are kept when today's totals are recounted at startup. They appear in `GET /api/totals` for nodes that have them.
+Each new session adds one to its node's [daily totals](last-heard.md#daily-totals), on the day it connected, as `sessions_club`, `sessions_partner`, `sessions_member` or `sessions_visitor`. A session carried on after a restart is not counted again, and the counts are kept when today's totals are recounted at startup. They appear in `GET /api/totals` for nodes that have them.
 
 ## API
 
-`GET /api/sessions?hours=24&node=1993&class=guest&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `member`, `guest`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP or ISP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` and `"isp"` (blank when unknown) when `private` is true (operators and admins; for an operator limited to certain nodes, on those nodes' sessions only). A `private` reply also has `"isp"`: whether the site has the ISP database. `GET /api/sessions.csv` takes the same filters and returns every match, with `ip` and `isp` columns for operators and admins.
+`GET /api/sessions?hours=24&node=1993&class=visitor&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `member`, `visitor`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP or ISP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` and `"isp"` (blank when unknown) when `private` is true (operators and admins; for an operator limited to certain nodes, on those nodes' sessions only). A `private` reply also has `"isp"`: whether the site has the ISP database. `GET /api/sessions.csv` takes the same filters and returns every match, with `ip` and `isp` columns for operators and admins.
 
 ## Backup
 

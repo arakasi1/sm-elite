@@ -275,11 +275,11 @@ class EndpointTests(AioHTTPTestCase):
 
     async def test_backup_and_restore_carry_the_daily_totals(self):
         self.engine.totals.add({("2026-12-09", "1998", "keyups"): 14})
-        self.engine.session_store.insert("1998", "1981", "Home station", "198.51.100.30", "guest", "IN", 1000.0, 1000.0)
+        self.engine.session_store.insert("1998", "1981", "Home station", "198.51.100.30", "visitor", "IN", 1000.0, 1000.0)
         response = await self.post("/api/admin/settings-backup", self.ada, json={"password": "long-password"})
         blob = await response.read()
         self.engine.totals.add({("2026-12-09", "1998", "keyups"): 5, ("2026-12-10", "1998", "keyups"): 1})
-        self.engine.session_store.insert("1998", "1982", "", None, "guest", "IN", 2000.0, 2000.0)
+        self.engine.session_store.insert("1998", "1982", "", None, "visitor", "IN", 2000.0, 2000.0)
 
         form = FormData()
         form.add_field("password", "long-password")

@@ -13,7 +13,7 @@
 
 const STATS_PAGE_PERIODS = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
 const STATS_PAGE_NOUN = { day: "day", week: "week", month: "month", year: "year" };
-const STATS_PAGE_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["guest", "Guest"]];
+const STATS_PAGE_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["visitor", "Visitor"]];
 const STATS_PAGE_COMPARE = "smelite-stats-compare";
 
 const statsPageView = { period: "week", day: "", data: null };
@@ -454,7 +454,7 @@ function statsPageTalkers(id, data) {
   const oldest = new Date(Date.now() - data.talkers.keep_days * 86400000).toISOString().slice(0, 10);
   const partial = data.current.from < oldest ? ` Connection history keeps ${data.talkers.keep_days} days, so older sessions are gone.` : "";
   if (!items.length) {
-    wrap.append(statsPageEl("p", "hint", `No guest or member talked in this period.${partial}`));
+    wrap.append(statsPageEl("p", "hint", `No visitor or member talked in this period.${partial}`));
     return wrap;
   }
   const table = statsPageEl("table", "heard");
@@ -475,7 +475,7 @@ function statsPageTalkers(id, data) {
   }
   const scroll = statsPageEl("div", "db-table");
   scroll.append(table);
-  wrap.append(scroll, statsPageEl("p", "hint", `Guests and members, by talk time in sessions that connected in this period.${partial}`));
+  wrap.append(scroll, statsPageEl("p", "hint", `Visitors and members, by talk time in sessions that connected in this period.${partial}`));
   return wrap;
 }
 

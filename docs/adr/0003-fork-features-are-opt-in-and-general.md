@@ -30,3 +30,4 @@ These also reach every site, and are marked as general fixes on the Fork feature
 - The action log upgrade (#34): results, logins, filters and CSV. It changes only the admin-only action log page.
 - Last heard keeps entries for 90 days by default instead of 30 (#30), as decided in spec #25. A site set up by an older package keeps the `keep_days = 30` written in its `smelite.ini`.
 - The page's live connection no longer carries link IP addresses (#33), a privacy fix: the page never showed them, but with `public = read` anyone could read them. It ships with connection history, which stays off by default.
+- The session class Guest is renamed Visitor (#44). Stock sites see the new word only if they turn connection history on, which is off by default. No site has stored sessions under the fork, so nothing is migrated.

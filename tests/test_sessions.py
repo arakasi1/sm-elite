@@ -22,7 +22,7 @@ from smelite.config import NodeConfig, Settings, load_settings
 from smelite.history import HistoryStore
 from smelite.monitor import Engine
 from smelite.server import sessions_csv, sessions_list
-from smelite.sessions import CLUB, GUEST, MEMBER, PARTNER, SessionStore, SessionTracker, classify, parse_allowlist
+from smelite.sessions import CLUB, VISITOR, MEMBER, PARTNER, SessionStore, SessionTracker, classify, parse_allowlist
 from smelite.totals import KEPT_ON_REBUILD, DailyTotals, TotalsStore
 
 REPO = Path(__file__).resolve().parents[1]
@@ -79,7 +79,7 @@ class SessionTrackerTests(TrackerCase):
     def test_a_link_that_appears_then_drops_makes_one_session(self):
         tracker = self.tracker()
         opened = tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05")), 1000.0)
-        self.assertEqual([(item["node"], item["remote"], item["class"]) for item in opened], [(HUB, OUTSIDE, GUEST)])
+        self.assertEqual([(item["node"], item["remote"], item["class"]) for item in opened], [(HUB, OUTSIDE, VISITOR)])
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:15", ptt=True, since_key=2)), 1010.0)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:20", since_key=7, since_unkey=1)), 1015.0)
         self.assertEqual(tracker.observe(snap(HUB), 1016.0), [])
@@ -88,7 +88,7 @@ class SessionTrackerTests(TrackerCase):
         self.assertEqual(row["remote"], OUTSIDE)
         self.assertEqual(row["desc"], f"Station {OUTSIDE}")
         self.assertEqual(row["ip"], "192.0.2.7")
-        self.assertEqual(row["class"], GUEST)
+        self.assertEqual(row["class"], VISITOR)
         self.assertEqual(row["connected"], 995.0)
         # The drop happened after the last poll that still listed it.
         self.assertEqual(row["disconnected"], 1015.0)
@@ -220,9 +220,9 @@ class SessionTrackerTests(TrackerCase):
             (HUB, VALLEY): PARTNER,
             (HUB, "1982"): MEMBER,
             (HUB, "w7abc"): MEMBER,
-            (HUB, APP): GUEST,
+            (HUB, APP): VISITOR,
             # Partner is the far end only: whoever links into a partner repeater is classed as anywhere else.
-            (VALLEY, "1985"): GUEST,
+            (VALLEY, "1985"): VISITOR,
             (VALLEY, "1982"): MEMBER,
         })
 
@@ -280,7 +280,7 @@ class IspTests(TrackerCase):
         db = sqlite3.connect(self.path)
         db.execute(
             "CREATE TABLE sessions (id INTEGER PRIMARY KEY, node TEXT NOT NULL, remote TEXT NOT NULL,"
-            " desc TEXT NOT NULL DEFAULT '', ip TEXT, class TEXT NOT NULL DEFAULT 'guest',"
+            " desc TEXT NOT NULL DEFAULT '', ip TEXT, class TEXT NOT NULL DEFAULT 'visitor',"
             " direction TEXT NOT NULL DEFAULT '', connected REAL NOT NULL, disconnected REAL,"
             " last_seen REAL NOT NULL, keyups INTEGER NOT NULL DEFAULT 0, talk_seconds REAL NOT NULL DEFAULT 0)"
         )
@@ -314,9 +314,9 @@ class ClassTests(unittest.TestCase):
         self.assertEqual(classify("1993", "1981", watched, partners, members), MEMBER)
         self.assertEqual(classify("1993", "w7abc", watched, partners, members), MEMBER)
         # Exact matches only.
-        self.assertEqual(classify("1993", "19811", watched, partners, members), GUEST)
-        self.assertEqual(classify("1993", "W7ABC-P", watched, partners, members), GUEST)
-        self.assertEqual(classify("1993", "1982", watched, partners, members), GUEST)
+        self.assertEqual(classify("1993", "19811", watched, partners, members), VISITOR)
+        self.assertEqual(classify("1993", "W7ABC-P", watched, partners, members), VISITOR)
+        self.assertEqual(classify("1993", "1982", watched, partners, members), VISITOR)
 
     def test_no_allowlist_means_no_members(self):
         self.assertEqual(parse_allowlist("Response: Success\nOutput: 0 results found.", "1993"), set())
@@ -353,11 +353,11 @@ class TotalsTests(unittest.TestCase):
             daily = DailyTotals(store, [HUB], [HUB], None, 1.5)
             now = 1_800_000_000.0
             day = daily.day(now)
-            store.add({(day, HUB, "sessions_guest"): 2, (day, HUB, "sessions_member"): 1})
+            store.add({(day, HUB, "sessions_visitor"): 2, (day, HUB, "sessions_member"): 1})
             daily.rebuild(history, now)
             found = daily.range(day, day)["total"][HUB]
-            self.assertEqual((found["sessions_guest"], found["sessions_member"]), (2, 1))
-            self.assertIsInstance(found["sessions_guest"], int)
+            self.assertEqual((found["sessions_visitor"], found["sessions_member"]), (2, 1))
+            self.assertIsInstance(found["sessions_visitor"], int)
             self.assertIn("sessions_club", KEPT_ON_REBUILD)
             store.close()
             history.close()
@@ -391,11 +391,11 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await engine._poll_group(["1998"], set())
         rows = self.sessions.find()
         self.assertEqual(sorted(row["remote"] for row in rows), ["27339", "28404", "3000001"])
-        self.assertEqual({row["class"] for row in rows}, {GUEST})
+        self.assertEqual({row["class"] for row in rows}, {VISITOR})
         # Each on the day it connected, which for a link up over an hour may be yesterday.
         first, last = (engine.daily.day(when) for when in (min(row["connected"] for row in rows), time.time()))
         totals = engine.daily.range(first, last)["total"]["1998"]
-        self.assertEqual(totals["sessions_guest"], 3)
+        self.assertEqual(totals["sessions_visitor"], 3)
         # The next poll sees the same links: nothing new.
         await engine._poll_group(["1998"], set())
         self.assertEqual(len(self.sessions.find()), 3)
