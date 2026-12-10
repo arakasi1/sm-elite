@@ -66,6 +66,7 @@ class Hub:
         # Fork feature (last heard by origin): live transmissions, each with the nodes that hear it.
         self.live_heard: list[dict] = []
         self.network: dict | None = None
+        self.network_view: dict | None = None
 
     def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
@@ -139,11 +140,20 @@ class Hub:
         self.network = payload
         await self.publish({"type": "network", "data": payload})
 
+    async def publish_network_view(self, view: dict) -> None:
+        """Fork feature (repeater strip): each hub's talkers and the repeaters needing a card, on change only."""
+        if view == self.network_view:
+            return
+        self.network_view = view
+        await self.publish({"type": "network_view", "data": view})
+
     async def replay(self, ws: Any) -> None:
         nodes = self.clients.get(ws, set())
         messages = []
         if self.network is not None:
             messages.append({"type": "network", "data": self.network})
+        if self.network_view is not None:
+            messages.append({"type": "network_view", "data": self.network_view})
         heard = _heard_for(nodes, [], self.live_heard)
         if heard["live"]:
             messages.append(heard)
@@ -391,6 +401,8 @@ class Engine:
             # Fork feature (node roles): hub membership.
             if self.network.observe(snapshot, time.time()):
                 await self.hub.publish_network(self.network.payload())
+            if self.network.active and node_id in self.network.nodes():
+                await self.hub.publish_network_view(self.network.live_view(time.time()))
             await self._record(snapshot)
             if cfg is not None and node_id == cfg.node and node_id in watched:
                 for voter_node in cfg.voters:

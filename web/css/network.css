@@ -1,0 +1,101 @@
+/* Fork feature (repeater strip and hub cards): only used when nodes have roles (js/network.js). */
+.network-view { display: flex; flex-direction: column; gap: 0.8rem; }
+.hub-cards { display: flex; flex-direction: column; gap: 0.8rem; }
+.hub-cards:empty, .strip:empty { display: none; }
+
+.strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0.6rem; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.6rem 0.7rem;
+  background: var(--bg-raise);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.tile p { margin: 0; }
+.tile h3 { margin: 0; font-size: 0.98rem; line-height: 1.25; overflow-wrap: anywhere; }
+.tile h3 .sub, .hub-card h2 .sub { font-weight: 400; color: var(--muted); }
+.tile-hubs { font-size: 0.8rem; color: var(--muted); }
+.tile-hubs.none { color: var(--danger); font-weight: 700; }
+.tile.offline { border-color: var(--danger); }
+.tile.offline .lamps { opacity: 0.45; }
+.tile-counts { font-size: 0.78rem; color: var(--muted); }
+.tile-actions:empty { display: none; }
+
+.lamps { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.lamp::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--idle) 45%, transparent);
+}
+.lamp .reason { font-weight: 600; letter-spacing: 0; }
+.lamp .reason:empty { display: none; }
+.lamp.lamp-rx.on { --lamp: var(--local); }
+.lamp.lamp-tx.tx-local.on { --lamp: var(--local); }
+.lamp.lamp-tx.tx-network.on { --lamp: var(--network); }
+.lamp.lamp-tx.tx-telemetry.on { --lamp: var(--telemetry); }
+.lamp.lamp-tx.tx-playback.on { --lamp: var(--playback); }
+.lamp.on {
+  color: var(--lamp);
+  border-color: var(--lamp);
+  background: color-mix(in srgb, var(--lamp) 18%, var(--bg));
+}
+.lamp.on::before { background: var(--lamp); box-shadow: 0 0 6px var(--lamp); }
+
+.hub-card header { flex-wrap: wrap; }
+.hub-card h2 { margin: 0; margin-right: auto; }
+.hub-meta { font-size: 0.8rem; }
+.hub-actions:empty { display: none; }
+.on-air { margin: 0.45rem 0; color: var(--muted); font-size: 0.88rem; }
+.on-air.live {
+  padding: 0.3rem 0.6rem;
+  border-radius: 8px;
+  color: var(--network);
+  background: color-mix(in srgb, var(--network) 18%, var(--bg));
+  font-weight: 650;
+}
+.hub-counts { margin: 0 0 0.4rem; font-size: 0.8rem; color: var(--muted); }
+.hub-conns td.for, .hub-conns td.talked { white-space: nowrap; }
+.hub-conns tbody.ours tr:last-child td { border-bottom: 2px solid var(--line); }
+.hub-conns tr { cursor: pointer; }
+.hub-conns tr[data-kind="outside"] .who { color: var(--text); }
+.hub-conns th.row-actions, .hub-conns td.row-actions { width: 1%; padding: 0; white-space: nowrap; }
+.hub-conns .app-tag, .hub-conns .conn-note {
+  padding: 0 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.72em;
+  font-weight: 700;
+  color: var(--muted);
+}
+.hub-conns .conn-note { border-color: var(--keyed); color: var(--keyed); }
+/* An empty hub is one line: its name and "No connections". */
+.hub-card.hub-empty .on-air:not(.live), .hub-card.hub-empty .hub-conns { display: none; }
+.hub-card.hub-empty { padding-block: 0.55rem; }
+
+@media (max-width: 640px) {
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* One column no wider than the screen, so the strip and hub cards fit a phone;
+   wide tables elsewhere (full cards, Favorites) scroll inside their own panel. */
+@media (max-width: 980px) {
+  .layout:has(#network:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .layout:has(#network:not([hidden])) :is(.card, .side .panel) { overflow-x: auto; }
+}

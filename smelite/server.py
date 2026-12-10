@@ -321,7 +321,8 @@ async def icon(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(path, headers={"Content-Type": ICONS[name], "Cache-Control": "public, max-age=86400"})
 
 
-ASSETS = ("js/theme.js", "js/app.js", "css/app.css")
+# Fork feature (repeater strip): network.js and network.css hold the hub layout.
+ASSETS = ("js/theme.js", "js/network.js", "js/app.js", "css/app.css", "css/network.css")
 
 
 def _asset_version() -> str:

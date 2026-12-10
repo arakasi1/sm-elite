@@ -439,8 +439,10 @@ function actionButton(label, onClick) {
 function pruneCards() {
   const host = $("nodes");
   for (const card of [...host.children]) {
+    if (card.id === "network") continue; // Fork feature (repeater strip): network.js prunes inside it.
     if (!state.selected.includes(card.dataset.node)) card.remove();
   }
+  pruneNetwork();
   for (const id of state.selected) {
     if (state.nodes.has(id)) renderSnapshot(state.nodes.get(id));
   }
@@ -545,6 +547,12 @@ function cardFor(id) {
 
 function renderSnapshot(snap) {
   if (!state.selected.includes(snap.node)) return;
+  // Fork feature (repeater strip): hubs and repeaters sitting plainly in a hub render in network.js.
+  if (renderNetworkSnapshot(snap)) {
+    paintFavoriteLinks();
+    paintTransmit();
+    return;
+  }
   const card = cardFor(snap.node);
   card.querySelector(".name").replaceChildren(...labelled(snap.node, `${snap.node} · ${snap.desc || "Node"}`));
   renderHubs(card);
@@ -1568,6 +1576,9 @@ function connectSocket() {
     } else if (message.type === "network") {
       state.network = message.data;
       for (const card of $("nodes").querySelectorAll(".card")) renderHubs(card);
+      redrawNetwork();
+    } else if (message.type === "network_view") {
+      onNetworkView(message.data);
     }
   });
   socket.addEventListener("close", async () => {

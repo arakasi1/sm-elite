@@ -1,0 +1,245 @@
+// Fork feature (repeater strip and hub cards). With node roles configured, hubs
+// and repeaters leave the card list: each repeater gets a tile in the strip,
+// each hub a card listing its repeaters, then its outside connections. A
+// repeater keeps its full card only while the server says something about it is
+// out of the ordinary (network_view "cards"). Nodes with no role keep their cards.
+//
+// Loaded before app.js, and uses app.js globals (state, $, nodeAttr, networkNode,
+// nodeLabel, labelled, hubsText, compareNodes, clock, lengthLabel, ...) only when
+// called. Tiles, hub cards and rows are built once and patched in place; the
+// slots marked for later features (actions, today's counts) are never touched here.
+
+const networkLive = { view: null };
+
+const TX_REASON = { local: "Repeating", network: "Network", telemetry: "ID", playback: "Playback" };
+const TX_REASON_TITLE = {
+  local: "Repeating its own receiver",
+  network: "Sending audio from the hub",
+  telemetry: "Sending an ID or telemetry",
+  playback: "Playing audio from a linked node",
+};
+// A conn's state and mode show only when they are not the usual ones.
+const USUAL_STATE = "ESTABLISHED";
+const USUAL_MODE = "Transceive";
+const CALLSIGN = /^(?:[A-Z]{1,2}|\d[A-Z]|[A-Z]\d)\d[A-Z]{1,4}$/i;
+
+function networkRole(id) {
+  return networkNode(id)?.role || "";
+}
+
+// Called first by renderSnapshot: true when this snapshot is fully shown here.
+function renderNetworkSnapshot(snap) {
+  const role = networkRole(snap.node);
+  if (!role) return false;
+  $("network").hidden = false;
+  if (role === "hub") {
+    renderHubCard(snap);
+    return true;
+  }
+  renderTile(snap);
+  if (networkLive.view?.cards?.includes(String(snap.node))) return false;
+  document.querySelector(`.card[data-node="${nodeAttr(snap.node)}"]`)?.remove();
+  return true;
+}
+
+// The websocket's network and network_view messages: redraw every hub and repeater shown.
+function onNetworkView(view) {
+  networkLive.view = view;
+  redrawNetwork();
+}
+
+function redrawNetwork() {
+  for (const id of state.selected) {
+    if (networkRole(id) && state.nodes.has(id)) renderSnapshot(state.nodes.get(id));
+  }
+}
+
+function pruneNetwork() {
+  for (const item of $("network").querySelectorAll("[data-repeater], [data-hub]")) {
+    if (!state.selected.includes(item.dataset.repeater || item.dataset.hub)) item.remove();
+  }
+  $("network").hidden = !$("network").querySelector("[data-repeater], [data-hub]");
+}
+
+function insertInOrder(host, element, id, key) {
+  const later = [...host.children].find((other) => compareNodes(id, other.dataset[key]) < 0);
+  host.insertBefore(element, later || null);
+}
+
+// ---- Repeater tiles ----
+
+function networkTile(id) {
+  return $("strip").querySelector(`.tile[data-repeater="${nodeAttr(id)}"]`);
+}
+
+function tileFor(id) {
+  let tile = networkTile(id);
+  if (tile) return tile;
+  tile = document.createElement("article");
+  tile.className = "tile";
+  tile.dataset.repeater = id;
+  tile.innerHTML = `
+    <header><h3 class="tile-name"></h3></header>
+    <p class="tile-hubs"></p>
+    <p class="lamps">
+      <span class="lamp lamp-rx" title="Someone is keyed on its input">RX</span>
+      <span class="lamp lamp-tx"><span>TX</span> <span class="reason"></span></span>
+    </p>
+    <p class="tile-counts" hidden></p>
+    <div class="tile-actions"></div>`;
+  tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
+  insertInOrder($("strip"), tile, id, "repeater");
+  return tile;
+}
+
+function renderTile(snap) {
+  const tile = tileFor(snap.node);
+  tile.classList.toggle("offline", !snap.online);
+  const hubs = tile.querySelector(".tile-hubs");
+  const text = hubsText(snap.node);
+  hubs.textContent = text || "Hub unknown";
+  hubs.classList.toggle("none", text === HUB_NONE);
+  if (!snap.online) hubs.textContent += ` · ${snap.error || "offline"}`;
+  const rx = tile.querySelector(".lamp.lamp-rx");
+  rx.classList.toggle("on", Boolean(snap.online && snap.rx_keyed));
+  const mode = snap.online ? (snap.tx || "idle") : "idle";
+  const tx = tile.querySelector(".lamp.lamp-tx");
+  tx.className = `lamp lamp-tx tx-${mode}`;
+  tx.classList.toggle("on", mode !== "idle");
+  tx.title = TX_REASON_TITLE[mode] || "Not transmitting";
+  tx.querySelector(".reason").textContent = TX_REASON[mode] || "";
+}
+
+// ---- Hub cards ----
+
+function hubCard(id) {
+  return $("hub-cards").querySelector(`.hub-card[data-hub="${nodeAttr(id)}"]`);
+}
+
+function hubCardFor(id) {
+  let card = hubCard(id);
+  if (card) return card;
+  card = document.createElement("article");
+  card.className = "panel hub-card";
+  card.dataset.hub = id;
+  card.innerHTML = `
+    <header><h2 class="hub-name"></h2><span class="hub-meta muted"></span><span class="hub-actions"></span></header>
+    <p class="on-air"></p>
+    <p class="hub-counts" hidden></p>
+    <table class="hub-conns">
+      <thead><tr><th>Node</th><th>Connected</th><th>Last talked</th><th class="row-actions"></th></tr></thead>
+      <tbody class="ours"></tbody>
+      <tbody class="outside"></tbody>
+    </table>`;
+  card.querySelector(".hub-name").replaceChildren(...labelled(id, id));
+  insertInOrder($("hub-cards"), card, id, "hub");
+  return card;
+}
+
+function renderHubCard(snap) {
+  const card = hubCardFor(snap.node);
+  const conns = snap.online ? snap.conns || [] : [];
+  card.classList.toggle("hub-empty", !conns.length);
+  card.querySelector(".hub-meta").textContent = !snap.online
+    ? snap.error || "offline"
+    : conns.length ? `${conns.length} connected` : "No connections";
+  renderOnAir(card.querySelector(".on-air"), networkLive.view?.on_air?.[snap.node] || []);
+  const seen = new Set();
+  for (const conn of conns) {
+    const id = String(conn.node);
+    seen.add(id);
+    renderHubRow(card, snap.node, conn);
+  }
+  for (const row of card.querySelectorAll("tbody tr")) {
+    if (!seen.has(row.dataset.node)) row.remove();
+  }
+}
+
+function renderOnAir(line, origins) {
+  line.classList.toggle("live", origins.length > 0);
+  line.textContent = origins.length ? `On the air: ${origins.map(originName).join(", ")}` : "Quiet";
+}
+
+function originName(origin) {
+  if (origin.kind === "rf") return `${nodeLabel(origin.node) || origin.node} RF`;
+  return nodeLabel(origin.node) || outsideName(origin.node, origin.desc).join(" ");
+}
+
+// An app user is a callsign with an "app" tag; a node is its number and its callsign when the description has one.
+function outsideName(id, desc) {
+  if (!/^\d+$/.test(id)) return [id, "app"];
+  const call = String(desc || "").split(/\s+/)[0];
+  return CALLSIGN.test(call) ? [id, call] : [id];
+}
+
+function renderHubRow(card, hub, conn) {
+  const id = String(conn.node);
+  const kind = networkRole(id) || "outside";
+  let row = card.querySelector(`tbody tr[data-node="${nodeAttr(id)}"]`);
+  if (row && row.dataset.kind !== kind) {
+    row.remove();
+    row = null;
+  }
+  if (!row) {
+    row = document.createElement("tr");
+    row.dataset.node = id;
+    row.dataset.kind = kind;
+    row.innerHTML = "<td class='who'></td><td class='for'></td><td class='talked'></td><td class='row-actions'></td>";
+    row.title = "Click to put this node in Target";
+    row.addEventListener("click", (event) => {
+      if (event.target.closest(".row-actions")) return;
+      if (operator()) setLocalNode(hub);
+      chooseTarget(id);
+    });
+    if (kind === "outside") {
+      card.querySelector("tbody.outside").append(row);
+    } else {
+      // Repeaters first, then any of our hubs linked in, each in config order.
+      const ours = card.querySelector("tbody.ours");
+      const rank = (item) => (item.dataset.kind === "repeater" ? 0 : 1);
+      const later = [...ours.children].find((other) => rank(row) - rank(other) < 0
+        || (rank(row) === rank(other) && compareNodes(id, other.dataset.node) < 0));
+      ours.insertBefore(row, later || null);
+    }
+  }
+  const who = row.querySelector(".who");
+  if (kind === "outside") {
+    const [name, extra] = outsideName(id, "");
+    const parts = [name];
+    if (extra === "app") {
+      parts.push(" ", tag("app", "app-tag"));
+    } else if (conn.desc) {
+      parts.push(` · ${conn.desc}`);
+    }
+    who.replaceChildren(...parts);
+  } else {
+    who.replaceChildren(...labelled(id, id));
+  }
+  const unusual = [conn.state, conn.mode]
+    .filter((value) => value && value !== USUAL_STATE && value !== USUAL_MODE)
+    .map((value) => value.toLowerCase());
+  for (const value of new Set(unusual)) who.append(" ", tag(value, "conn-note"));
+  row.querySelector(".for").textContent = connectedFor(conn.elapsed);
+  row.querySelector(".talked").textContent = conn.ptt ? "Talking" : lastTalked(conn.since_unkey);
+  row.classList.toggle("keyed", Boolean(conn.ptt));
+  row.classList.toggle("connecting", String(conn.state || "").toUpperCase() === "CONNECTING");
+  row.classList.toggle("selected", id === state.target);
+}
+
+function tag(text, className) {
+  const span = document.createElement("span");
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
+
+function connectedFor(elapsed) {
+  const parts = String(elapsed || "").split(":").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return elapsed || "";
+  return lengthLabel(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+}
+
+function lastTalked(seconds) {
+  if (seconds === null || seconds === undefined || Number(seconds) < 0) return "Never";
+  return `${lengthLabel(seconds)} ago`;
+}

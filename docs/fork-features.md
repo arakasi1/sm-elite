@@ -51,3 +51,13 @@ Last heard shows one row per transmission, at its origin, instead of one row per
 
 - **Turn it on:** nothing to set (on by default, per [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md)). A site whose nodes aren't linked to each other sees Last heard as before, apart from short key-ups now being kept and tagged.
 - **Settings:** `kerchunk_seconds` in `[history]` (default 1.5). See [Last heard](last-heard.md).
+
+## Repeater strip and hub cards
+
+With node roles set, the main column shows the network instead of one card per node.
+
+- **Repeater strip:** a tile per repeater, in config order: its label, number and operator tag, the hubs it is in ("In Hub", or "Not in a hub" in red; a repeater with `exclusive = no` lists every hub it is linked to), an **RX** lamp (someone is keyed on its own input) and a **TX** lamp with the reason: Repeating (its own receiver), Network (audio from the hub), ID (an ID or telemetry) or Playback. On a phone the strip is two tiles wide.
+- **Hub cards:** one per hub, in config order. The header has the label, number and an "On the air:" line naming where the audio comes from (a repeater's RF, an outside node with its callsign, an app user), worked out on the server so echoes across linked nodes don't count as talkers. The hub's repeaters come first, then outside connections in compact rows (number and node description; app users as their callsign with an "app" tag), each with how long it has been connected and when it last talked. State and mode show only when unusual ("connecting", "monitor"). A hub with no connections collapses to one line. Clicking a row puts the node in Target, with the hub as the local node.
+- **Full repeater cards** are hidden while a repeater sits plainly in its hub. One shows, as before, when the repeater is in no hub, is in several hubs while `exclusive = yes`, has any other link (an outside node, a link still connecting), or can't be read.
+- **Turn it on:** give nodes a `role` in `nodes.ini` (see [Node roles](#node-roles-labels-and-hub-membership)). A site with no roles sees the card view unchanged; nodes with no role keep their cards on a site that has roles.
+- **Settings:** none of its own. See [Configuration](configuration.md#node-roles-labels-and-operators).

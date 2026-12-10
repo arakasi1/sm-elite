@@ -103,6 +103,80 @@ class NetworkTracker:
             },
         }
 
+    # Fork feature (repeater strip and hub cards): who each hub carries now,
+    # and which repeaters are out of the ordinary. Kept apart from membership.
+
+    def on_air(self, hub: str, now: float) -> list[dict[str, Any]]:
+        """Where the audio a hub carries now comes from, one entry per talker.
+
+        Audio a hub hears from one of our nodes is followed back to its origin:
+        a repeater's own receiver (``kind`` "rf") or a link from a node we don't
+        watch (``kind`` "link", with that link's description). When one of our
+        nodes is keyed but shows no source yet, it is named as a "link" itself.
+        """
+        snapshot = _usable(self._seen.get(hub), now)
+        if snapshot is None:
+            return []
+        origins: list[dict[str, Any]] = []
+        self._trace(hub, snapshot, None, now, {hub}, origins)
+        return origins
+
+    def _trace(self, node: str, snapshot: dict[str, Any], came_from: str | None, now: float,
+               seen: set[str], origins: list[dict[str, Any]]) -> bool:
+        """Add the origins of what ``node`` hears to ``origins``; True when it hears any."""
+        def add(origin: str, kind: str, desc: str = "") -> None:
+            if all(item["node"] != origin for item in origins):
+                origins.append({"node": origin, "kind": kind, "desc": desc})
+
+        heard = bool(snapshot.get("rx_keyed"))
+        if heard:
+            add(node, "rf")
+        for conn in snapshot.get("conns") or []:
+            other = str(conn.get("node"))
+            if not conn.get("ptt") or other == came_from:
+                continue
+            ours = other in self.repeaters or other in self.hubs
+            if ours and other in seen:
+                continue
+            behind = _usable(self._seen.get(other), now) if ours else None
+            heard = True
+            if behind is not None:
+                seen.add(other)
+                if self._trace(other, behind, node, now, seen, origins):
+                    continue
+            add(other, "link", str(conn.get("desc") or ""))
+        return heard
+
+    def live_view(self, now: float) -> dict[str, Any]:
+        """The ``network_view`` websocket message body: each hub's talkers, and the repeaters that need a card."""
+        return {
+            "on_air": {hub: self.on_air(hub, now) for hub in self.hubs},
+            "cards": [repeater for repeater in self.repeaters if self.needs_card(repeater, now)],
+        }
+
+    def needs_card(self, repeater: str, now: float) -> bool:
+        """True unless the repeater sits plainly in its hub: then its tile says it all.
+
+        Its full card shows while it can't be read, is in no hub, is in several
+        hubs when it should be in one, or has any link that isn't an
+        established link to a hub (an outside node, a link still connecting).
+        With no fresh poll at all (polling resumes as a page opens) there is
+        nothing to say yet, so no card.
+        """
+        entry = self._seen.get(repeater)
+        if entry is None or now - entry[1] > STALE_AFTER:
+            return False
+        own = _usable(entry, now)
+        if own is None:
+            return True
+        hubs = [hub for hub in self.hubs if hub in _established(own)]
+        if not hubs or (len(hubs) > 1 and self.repeaters[repeater].exclusive):
+            return True
+        return any(
+            str(conn.get("node")) not in self.hubs or not is_established(conn)
+            for conn in own.get("conns") or []
+        )
+
 
 # Last heard by origin (fork feature): every watched node stores its own key-ups,
 # so one key-up on a linked network is stored once per node that heard it. These

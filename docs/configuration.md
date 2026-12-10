@@ -34,6 +34,7 @@ Once any node has a role:
 - The page lists nodes in this file's order (each stanza, then the nodes in its `multinodes`), not by node number.
 - Card titles, connection rows, Last heard and the node pickers show the label first, then the number: "Ridge Hill · 1990 · N0RDG Ridge Hill 146.640".
 - Each repeater's card says which hubs it is in, read from its live links: a repeater is in a hub while it has an established link to a node whose role is `hub`. Membership is never configured. "Not in a hub" shows in red.
+- The main column becomes a [repeater strip and hub cards](fork-features.md#repeater-strip-and-hub-cards): a tile per repeater with RX and TX lamps, then a card per hub with its repeaters and outside connections. A repeater's full card shows only while something about it is unusual; nodes with no role keep their cards.
 - While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
 - Repeaters are polled every 0.4 s whatever their `pollinterval`, so short key-ups on their receivers are caught. Nodes are polled in one cycle, so the other nodes go at 0.4 s too.
 - Last heard reads by origin and hub: "Ridge Hill RF · in Hub" (see [Last heard](last-heard.md)).
