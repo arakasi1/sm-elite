@@ -1,5 +1,4 @@
 {
   "include": ["smelite", "deploy", "tests"],
-  "exclude": [".claude", "debian", "dist", "data"],
   "reportOptionalMemberAccess": false
 }
