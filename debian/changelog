@@ -1,3 +1,18 @@
+sm-elite (0.2.24) unstable; urgency=medium
+
+  * Host vitals: prefer labeled CPU temperature sensors and skip GPU/drive
+    hwmon; show integer disk use; Display can pick Fahrenheit or Celsius for
+    the health pill.
+  * Monitoring: contain unexpected poll failures per AMI host so one bad
+    host no longer cancels the others mid-request.
+  * Favorites stats: treat non-finite min_gap_seconds as the default; clamp
+    Retry-After and limiter backoff so Unicode or infinite values cannot
+    stall the scanner.
+  * Web: skip opening /ws on a login-only site until the user is signed in.
+  * Docs: note that the root helper only writes its fixed folders.
+
+ -- Jory A. Pratt <geekypenguin@gmail.com>  Wed, 09 Dec 2026 20:48:00 -0600
+
 sm-elite (0.2.23) unstable; urgency=medium
 
   * Security: sandbox the dashboard unit (ProtectSystem, RuntimeDirectory TTS,
