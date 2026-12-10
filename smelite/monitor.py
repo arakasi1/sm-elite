@@ -312,6 +312,8 @@ class Engine:
         self._held: dict[tuple[str, ...], float] = {}
         self._polite: dict[str, asyncio.Task] = {}
         self.login_failures: dict[str, list[float]] = {}
+        # Fork feature (action log): when each address's current login lockout was logged.
+        self.login_lockouts: dict[str, float] = {}
 
     def describe(self, node: str) -> str:
         names = {key: value for key, (value, _stamp) in self._echolink.items()}

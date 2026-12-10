@@ -22,6 +22,8 @@ DONE = "done"
 REFUSED = "refused"
 FAILED = "failed"
 RESULTS = (DONE, REFUSED, FAILED)
+# The detail of a failed login whose typed name matches no account; such names stay out of the user choices.
+UNKNOWN_USERNAME = "unknown username"
 SEARCHED = ("user", "peer", "action", "node", "target", "detail", "result")
 
 
@@ -165,7 +167,11 @@ class ActionLog(SQLiteStore):
         where, params = _where(since=since)
         found = {}
         for key, column in (("users", "user"), ("actions", "action"), ("nodes", "node")):
-            clause = _clause([*where, f"{column} != ''"])
+            extra = [f"{column} != ''"]
+            if column == "user":
+                # A name typed at a failed login that matches no account may be a password, so it is not offered.
+                extra.append(f"NOT (action = 'login failed' AND detail = '{UNKNOWN_USERNAME}')")
+            clause = _clause([*where, *extra])
             rows = self._db.execute(f"SELECT DISTINCT {column} FROM actions {clause} ORDER BY {column}", params)
             found[key] = [row[0] for row in rows]
         return found

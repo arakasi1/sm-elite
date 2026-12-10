@@ -580,14 +580,16 @@ class ParallelLoginTests(AioHTTPTestCase):
 
         self.engine = SimpleNamespace(
             login_failures={},
+            login_lockouts={},
             auth=SimpleNamespace(
                 verify_async=slow_wrong,
                 get_user=lambda name: None,
                 set_password=lambda *args, **kwargs: None,
                 create_session=lambda user: "token",
             ),
-            record=lambda *args, **kwargs: None,
+            record=lambda user, action, **fields: self.recorded.append(action),
         )
+        self.recorded = []
 
         @web.middleware
         async def session(request, handler):
@@ -609,6 +611,7 @@ class ParallelLoginTests(AioHTTPTestCase):
         self.assertEqual(statuses.count(401), 8)
         self.assertEqual(statuses.count(429), 12)
         self.assertEqual(len(self.engine.login_failures["127.0.0.1"]), 8)
+        self.assertEqual(self.recorded.count("login locked out"), 1)
 
     async def test_parallel_password_checks_each_count(self):
         responses = await asyncio.gather(*(

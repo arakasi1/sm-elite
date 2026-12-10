@@ -28,6 +28,7 @@ Two changes ship to every site as general fixes, by decision on 2026-12-09: the 
 These also reach every site, and are marked as general fixes on the Fork features page:
 
 - The action log upgrade (#34): results, logins, filters and CSV. It changes only the admin-only action log page.
+- The action log keeps the username as typed on a failed login, known or not, and records each login lockout once with the address (#47), by decision on 2026-12-10. Usernames aren't secrets, and both help when someone can't log in. Two guards were added while building it, not part of that decision: a typed name is cut to the 32 characters a username can have, and one that matches no account stays out of the user filter list, since it may be a password. Other refusals to visitors who aren't logged in stay unrecorded.
 - Last heard keeps entries for 90 days by default instead of 30 (#30), as decided in spec #25. A site set up by an older package keeps the `keep_days = 30` written in its `smelite.ini`.
 - The page's live connection no longer carries link IP addresses (#33), a privacy fix: the page never showed them, but with `public = read` anyone could read them. It ships with connection history, which stays off by default.
 - The session class Guest is renamed Visitor (#44). Stock sites see the new word only if they turn connection history on, which is off by default. No site has stored sessions under the fork, so nothing is migrated.

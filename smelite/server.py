@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 from aiohttp import BodyPartReader, WSCloseCode, WSMsgType, web
 
 from . import __version__, backup, themes
-from .actions import DONE, FAILED, REFUSED, RESULTS
+from .actions import DONE, FAILED, REFUSED, RESULTS, UNKNOWN_USERNAME
 from .admin import ASTERISK_ACTIONS, POWER_ACTIONS, AdminError
 from .ami import AmiError
 from .astdb import search_directory
@@ -541,6 +541,8 @@ async def health(request: web.Request) -> web.Response:
 
 FAILURE_WINDOW = 300
 FAILURE_LIMIT = 8
+# Fork feature (action log): the most of a typed login name kept, the longest name USERNAME_RE accepts.
+TYPED_NAME_LIMIT = 32
 
 
 def _recent_failures(engine: Engine, peer: str, now: float) -> list[float]:
@@ -570,6 +572,22 @@ def _release_attempt(engine: Engine, peer: str, now: float) -> None:
     stamps = engine.login_failures.get(peer)
     if stamps and now in stamps:
         stamps.remove(now)
+
+
+def _new_lockout(engine: Engine, peer: str, now: float) -> bool:
+    """Fork feature (action log): whether a refused login starts a new lockout, so each one is logged once.
+
+    While ``peer`` is locked out no attempt is let through, so a lockout already
+    logged after its newest attempt is the same one.
+    """
+    logged = engine.login_lockouts
+    for other in [key for key, stamp in logged.items() if now - stamp >= FAILURE_WINDOW]:
+        logged.pop(other)
+    newest = max(engine.login_failures.get(peer, []), default=0.0)
+    if peer in logged and logged[peer] >= newest:
+        return False
+    logged[peer] = now
+    return True
 
 
 def _cookie_name(request: web.Request) -> str:
@@ -619,15 +637,18 @@ async def login(request: web.Request) -> web.Response:
     peer = request.remote or "local"
     now = time.time()
     if not _reserve_attempt(engine, peer, now):
+        # Fork feature (action log): a lockout is logged with the address, once rather than per request.
+        if _new_lockout(engine, peer, now):
+            _log(request, "login locked out", detail="too many login attempts", result=REFUSED)
         return web.json_response({"error": "too many login attempts"}, status=429)
     body = await _json(request)
     name = str(body.get("username") or "").strip()
     user = await engine.auth.verify_async(name, str(body.get("password") or ""))
     if user is None:
-        # An unknown name may be a password typed into the wrong box, so it is not kept.
         known = engine.auth.get_user(name) is not None
-        # Fork feature (action log): a failed login is logged as failed.
-        _log(request, "login failed", user=name if known else "", detail="" if known else "unknown username",
+        # Fork feature (action log): a failed login is logged as failed, with the name as typed (no longer than a
+        # real one), known or not.
+        _log(request, "login failed", user=name[:TYPED_NAME_LIMIT], detail="" if known else UNKNOWN_USERNAME,
              result=FAILED)
         return web.json_response({"error": "login failed"}, status=401)
     _release_attempt(engine, peer, now)

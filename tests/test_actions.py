@@ -188,13 +188,13 @@ class LoginLogTests(AioHTTPTestCase):
         self.engine.auth.close()
         self.tmp.cleanup()
 
-    async def test_logins_are_logged_without_unknown_names(self):
+    async def test_logins_are_logged_with_the_name_as_typed(self):
         await self.client.post("/api/login", json={"username": "owner", "password": "wrong-password"})
-        await self.client.post("/api/login", json={"username": "s3cret-typed-here", "password": "x"})
+        await self.client.post("/api/login", json={"username": "no-such-user", "password": "x"})
         await self.client.post("/api/login", json={"username": "owner", "password": "long-password"})
         self.assertEqual(self.recorded, [
             ("owner", "login failed", ""),
-            ("", "login failed", "unknown username"),
+            ("no-such-user", "login failed", "unknown username"),
             ("owner", "log in", ""),
         ])
 
@@ -247,10 +247,52 @@ class AuditHttpTests(AioHTTPTestCase):
         self.assertEqual(self.entries(), [("op", "login failed", "", "failed"), ("op", "log in", "", "done")])
         self.assertTrue(all(row["peer"] for row in self.log.recent()))
 
-    async def test_rate_limited_logins_add_no_rows(self):
+    async def test_a_failed_login_keeps_the_typed_name(self):
+        # With no role keys anywhere (this site), the name is kept as typed, known or not.
+        response = await self.client.post("/api/login", json={"username": "nobody-here", "password": "x"})
+        self.assertEqual(response.status, 401)
+        (row,) = self.log.recent()
+        self.assertEqual((row["user"], row["action"], row["result"]), ("nobody-here", "login failed", "failed"))
+        self.assertTrue(row["peer"])
+        self.assertEqual(row["detail"], "unknown username")
+    async def test_a_typed_name_is_kept_only_up_to_the_longest_username(self):
+        typed = "a-password-typed-in-the-wrong-box-" + "x" * 80
+        await self.client.post("/api/login", json={"username": typed, "password": "x"})
+        (row,) = self.log.recent()
+        self.assertEqual(row["user"], typed[:32])
+
+    async def test_unknown_typed_names_stay_out_of_the_user_choices(self):
+        await self.client.post("/api/login", json={"username": "not-an-account", "password": "x"})
+        await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
+        response = await self.client.get("/api/actions", headers=self.as_user("ada"))
+        data = await response.json()
+        self.assertEqual(data["choices"]["users"], ["op"])
+        self.assertIn("not-an-account", [row["user"] for row in data["items"]])
+
+    async def test_a_lockout_is_logged_once_with_the_address(self):
+        statuses = []
         for _ in range(12):
+            response = await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
+            statuses.append(response.status)
+        self.assertEqual(statuses, [401] * 8 + [429] * 4)
+        self.assertEqual(self.entries(), [("op", "login failed", "", "failed")] * 8 + [
+            ("", "login locked out", "", "refused"),
+        ])
+        newest = self.log.recent()[0]
+        self.assertTrue(newest["peer"])
+        self.assertEqual(newest["detail"], "too many login attempts")
+
+    async def test_a_later_lockout_is_logged_again(self):
+        for _ in range(9):
             await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
-        self.assertEqual(len(self.log.recent()), 8)
+        # The oldest failure ages out, so one more attempt gets through and the address is locked out again.
+        failures = self.engine.login_failures
+        (peer,) = failures
+        failures[peer][0] -= 3600
+        for _ in range(3):
+            await self.client.post("/api/login", json={"username": "op", "password": "wrong-password"})
+        actions = [action for _user, action, _node, _result in self.entries()]
+        self.assertEqual(actions, ["login failed"] * 8 + ["login locked out", "login failed", "login locked out"])
 
     async def test_a_done_action_is_logged_once(self):
         body = {"node": "1998", "action": "connect", "target": "2000"}
