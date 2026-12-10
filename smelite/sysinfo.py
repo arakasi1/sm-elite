@@ -75,11 +75,62 @@ def _disks() -> list[dict]:
     return disks[:8]
 
 
-def _temperature() -> float | None:
-    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
-        raw = _read(str(zone / "temp")).strip()
-        if raw.lstrip("-").isdigit():
-            return round(int(raw) / 1000, 1)
+_CPU_HWMON_NAMES = frozenset({
+    "coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal", "cpu-thermal", "scpi_sensors",
+})
+# Skip these entirely: wrong sensor, and reading them can wake spindown drives.
+_SKIP_HWMON_NAMES = frozenset({
+    "amdgpu", "nouveau", "nvidia", "radeon", "i915",
+    "drivetemp", "nvme",
+})
+_CPU_LABEL_HINTS = ("cpu", "core", "package", "tctl", "tdie", "soc", "pck")
+
+
+def _parse_millidegree(raw: str) -> float | None:
+    text = raw.strip()
+    if not text.lstrip("-").isdigit():
+        return None
+    celsius = int(text) / 1000
+    return round(celsius, 1) if celsius > 0 else None
+
+
+def cpu_temp_c(
+    hwmon_dir: Path | None = None,
+    thermal_dir: Path | None = None,
+) -> float | None:
+    """CPU/SoC temperature in Celsius for the health pill and System page.
+
+    Prefers hwmon channels that look like CPU/package sensors so a GPU or
+    drive ``temp1_input`` is not mistaken for the SoC. Returns as soon as a
+    preferred sensor is found. Falls back to unlabeled ``temp1_input`` on
+    simple boards, then any readable thermal_zone.
+    """
+    hwmon = hwmon_dir or Path("/sys/class/hwmon")
+    unlabeled: list[float] = []
+    if hwmon.is_dir():
+        for device in sorted(hwmon.glob("hwmon*")):
+            name = _read(str(device / "name")).strip().lower()
+            if name in _SKIP_HWMON_NAMES:
+                continue
+            for inp in sorted(device.glob("temp*_input")):
+                value = _parse_millidegree(_read(str(inp)))
+                if value is None:
+                    continue
+                label = _read(str(inp.with_name(inp.name.replace("_input", "_label")))).strip().lower()
+                if label and any(hint in label for hint in _CPU_LABEL_HINTS):
+                    return value
+                if name in _CPU_HWMON_NAMES and inp.name == "temp1_input":
+                    return value
+                if not label and inp.name == "temp1_input":
+                    unlabeled.append(value)
+        if unlabeled:
+            return unlabeled[0]
+    thermal = thermal_dir or Path("/sys/class/thermal")
+    if thermal.is_dir():
+        for zone in sorted(thermal.glob("thermal_zone*")):
+            value = _parse_millidegree(_read(str(zone / "temp")))
+            if value is not None:
+                return value
     return None
 
 
@@ -96,7 +147,7 @@ def host_facts() -> dict:
         "load": [round(value, 2) for value in os.getloadavg()],
         "memory": _memory(),
         "disks": _disks(),
-        "temp_c": _temperature(),
+        "temp_c": cpu_temp_c(),
     }
 
 

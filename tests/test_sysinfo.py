@@ -1,5 +1,7 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 
 from smelite import sysinfo
 
@@ -27,6 +29,47 @@ class SysinfoTests(unittest.TestCase):
 
     def test_services_with_no_names(self):
         self.assertEqual(asyncio.run(sysinfo.services([])), [])
+
+    def test_cpu_temp_skips_gpu_hwmon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hwmon = Path(tmp) / "hwmon"
+            gpu = hwmon / "hwmon0"
+            gpu.mkdir(parents=True)
+            (gpu / "name").write_text("amdgpu")
+            (gpu / "temp1_input").write_text("45000")
+            cpu = hwmon / "hwmon1"
+            cpu.mkdir()
+            (cpu / "name").write_text("coretemp")
+            (cpu / "temp1_input").write_text("80000")
+            (cpu / "temp1_label").write_text("Package id 0")
+            self.assertEqual(sysinfo.cpu_temp_c(hwmon_dir=hwmon, thermal_dir=Path(tmp) / "missing"), 80.0)
+
+    def test_cpu_temp_skips_drivetemp_for_thermal_zone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hwmon = Path(tmp) / "hwmon"
+            drive = hwmon / "hwmon0"
+            drive.mkdir(parents=True)
+            (drive / "name").write_text("drivetemp")
+            (drive / "temp1_input").write_text("35000")
+            thermal = Path(tmp) / "thermal"
+            zone = thermal / "thermal_zone0"
+            zone.mkdir(parents=True)
+            (zone / "temp").write_text("80000")
+            self.assertEqual(sysinfo.cpu_temp_c(hwmon_dir=hwmon, thermal_dir=thermal), 80.0)
+
+    def test_cpu_temp_falls_through_bad_thermal_zone0(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            thermal = Path(tmp) / "thermal"
+            bad = thermal / "thermal_zone0"
+            bad.mkdir(parents=True)
+            (bad / "temp").write_text("not-a-number")
+            good = thermal / "thermal_zone1"
+            good.mkdir()
+            (good / "temp").write_text("72000")
+            self.assertEqual(
+                sysinfo.cpu_temp_c(hwmon_dir=Path(tmp) / "missing", thermal_dir=thermal),
+                72.0,
+            )
 
 
 if __name__ == "__main__":
