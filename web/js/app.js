@@ -1289,6 +1289,7 @@ const DISPLAY_PARTS = [
     ["col-mode", "Mode"],
   ]],
 ];
+const CONTROL_PARTS = new Set(["finder", "favorites"]);
 const HEARD_ROWS = [5, 10, 25, 50];
 const display = { hidden: new Set(), heardRows: 5, tempUnit: "F" };
 
@@ -1318,11 +1319,13 @@ function saveDisplay() {
 function applyDisplay() {
   for (const [, parts] of DISPLAY_PARTS) {
     for (const [key] of parts) {
-      const hide = display.hidden.has(key) || (key === "finder" && !loggedIn());
+      // Fork feature (side panel order): Find a node and Favorites are for users who can control a node.
+      const hide = display.hidden.has(key) || (CONTROL_PARTS.has(key) && !operator());
       document.body.classList.toggle(`hide-${key}`, hide);
     }
   }
-  $("finder").hidden = !loggedIn();
+  $("finder").hidden = !operator();
+  $("favorites").hidden = !operator();
 }
 
 function openDisplay() {
@@ -1335,7 +1338,7 @@ function openDisplay() {
     legend.textContent = group;
     set.append(legend);
     for (const [key, label] of parts) {
-      if (key === "finder" && !loggedIn()) continue;
+      if (CONTROL_PARTS.has(key) && !operator()) continue;
       const wrap = document.createElement("label");
       wrap.className = "check";
       const box = document.createElement("input");

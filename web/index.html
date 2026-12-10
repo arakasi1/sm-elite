@@ -53,6 +53,7 @@
   <main class="layout">
     <section id="nodes" class="nodes" aria-live="polite"></section>
     <aside class="side">
+      <section id="heard" class="panel" aria-label="Last heard" hidden></section>
       <section id="finder" class="panel" aria-label="Find a node">
         <h2>Find a node</h2>
         <input id="finder-q" type="search" autocomplete="off" spellcheck="false"
@@ -60,7 +61,6 @@
         <p id="finder-note" class="muted small"></p>
         <div id="finder-results"></div>
       </section>
-      <section id="heard" class="panel" aria-label="Last heard" hidden></section>
       <section id="favorites" class="panel" aria-label="Favorites"></section>
       <section id="voters" class="panel" aria-label="Voters" hidden></section>
     </aside>
