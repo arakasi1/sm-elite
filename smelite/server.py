@@ -12,6 +12,7 @@ import re
 import shutil
 import socket
 import time
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -25,7 +26,6 @@ from .ami import AmiError
 from .astdb import search_directory
 from .auth import setup_code, setup_code_matches
 from .commands import NODE_RE, CommandError, action_command, check_command
-from .config import node_order
 from .favorites import Favorite, add_favorite, list_files, load_file, remove_favorite, save_file
 from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
@@ -358,16 +358,13 @@ async def bootstrap(request: web.Request) -> web.Response:
     for node in settings.nodes:
         if not node.menu:
             continue
-        nodes.append({
-            "id": node.node,
-            "system": node.system,
-            "label": node.label,
-            "voters": node.voters,
-            "extras": node.extras,
-        })
+        # Fork feature (node roles): each node's role, label and operator, and config order once roles are set.
+        nodes.append({"id": node.node, "system": node.system, "voters": node.voters, "extras": node.extras})
         for extra in node.extras:
-            nodes.append({"id": extra, "system": node.system, "label": "", "voters": [], "extras": []})
-    nodes.sort(key=lambda item: node_order(item["id"]))
+            nodes.append({"id": extra, "system": node.system, "voters": [], "extras": []})
+    for item in nodes:
+        item.update(asdict(settings.node_info(item["id"])))
+    nodes.sort(key=lambda item: settings.display_key(item["id"]))
     return web.json_response({
         "title": settings.title,
         "callsign": settings.callsign,
@@ -383,8 +380,11 @@ async def bootstrap(request: web.Request) -> web.Response:
         "dvswitch": [node for node in engine.dvswitch.nodes() if node in settings.monitored_ids()],
         "user": _user_payload(request["user"]),
         "nodes": nodes,
+        # Fork feature (node roles): whether the hub layout is on.
+        "network": settings.has_roles(),
         "groups": [
-            {"name": group.name, "nodes": sorted(group.nodes, key=node_order), "system": group.system}
+            # Fork feature (node roles): config order once roles are set.
+            {"name": group.name, "nodes": sorted(group.nodes, key=settings.display_key), "system": group.system}
             for group in settings.groups
         ],
         "favorites": files,
@@ -1382,7 +1382,8 @@ async def schedule_get(request: web.Request) -> web.Response:
     user = _require(request, "operator")
     if user is None:
         raise web.HTTPUnauthorized(text=json.dumps({"error": "operator required"}), content_type="application/json")
-    nodes = sorted((node for node in engine.settings.monitored_ids() if user.can_command(node)), key=node_order)
+    # Fork feature (node roles): config order once roles are set.
+    nodes = [node for node in engine.settings.display_order() if user.can_command(node)]
     now = datetime.now().astimezone()
     return web.json_response({
         "jobs": [job.as_dict() for job in _schedule(engine).jobs() if job.node in nodes or user.allows("admin")],

@@ -32,6 +32,7 @@ from .auth import AuthStore
 from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker
+from .network import NetworkTracker
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
 from .stats import RETRY_AFTER_MAX, STATS_NODE_URL, Sample, StatsCache, StatsLimiter, parse_stats_payload
 
@@ -55,6 +56,7 @@ class Hub:
         self.voters: dict[tuple[str, str], dict] = {}
         self.activities: dict[str, dict] = {}
         self.live_heard: dict[str, list[dict]] = {}
+        self.network: dict | None = None
 
     def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
@@ -114,9 +116,16 @@ class Hub:
         self.live_heard[node] = live
         await self.publish({"type": "heard", "node": node, "done": done, "live": live}, only=node)
 
+    async def publish_network(self, payload: dict) -> None:
+        """Fork feature (node roles): send every page the hubs each repeater is in."""
+        self.network = payload
+        await self.publish({"type": "network", "data": payload})
+
     async def replay(self, ws: Any) -> None:
         nodes = self.clients.get(ws, set())
         messages = []
+        if self.network is not None:
+            messages.append({"type": "network", "data": self.network})
         for node in nodes:
             if node in self.snapshots:
                 messages.append({"type": "snapshot", "data": self.snapshots[node]})
@@ -181,6 +190,7 @@ class Engine:
         self.actions = actions
         self.schedule = schedule
         self.keys = KeyTracker()
+        self.network = NetworkTracker({node: settings.node_info(node) for node in settings.monitored_ids()})
         self._pruned_at = 0.0
         self.admin = AdminTools(
             settings.admin_enabled or settings.demo,
@@ -286,6 +296,9 @@ class Engine:
                 polled = set(watched)
                 if self._recording():
                     polled |= set(self.settings.monitored_ids())
+                elif watched:
+                    # Hub membership needs every hub and repeater, whichever of them the page shows.
+                    polled |= set(self.network.nodes())
                 if not polled:
                     await asyncio.sleep(1)
                     continue
@@ -334,6 +347,9 @@ class Engine:
             cfg = self.settings.node_by_id(node_id)
             snapshot = await self._poll_node(node_id)
             await self.hub.publish_node(snapshot)
+            # Fork feature (node roles): hub membership.
+            if self.network.observe(snapshot, time.time()):
+                await self.hub.publish_network(self.network.payload())
             await self._record(snapshot)
             if cfg is not None and node_id == cfg.node and node_id in watched:
                 for voter_node in cfg.voters:

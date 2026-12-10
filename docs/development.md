@@ -30,6 +30,8 @@ It has seven nodes with made-up names and private numbers:
 
 Traffic follows a one-minute script: RF key-ups on the repeaters that echo across every linked node, outside talkers and the app client on the hub, IDs, a talker in each event hub, a kerchunk of about 1 s, and two repeaters keyed at once. The repeaters have read-only AMI logins in the simulation, so commands sent to them fail with `Error: command was rejected`, as on a real site whose repeater logins are read-only. Commands to the hub and event hubs are accepted, but in either demo they don't change the links.
 
+Its `nodes.ini` gives every node a `role` and `label` (the event hubs through hostless sections, see [Configuration](configuration.md#node-roles-labels-and-operators)), so the page lists them in file order, Hub first, and each repeater card says which hub it is in; Valley reads "Not in a hub" while it is unlinked.
+
 It keeps its users and history in `data/hub-demo/`, apart from the stock demo's. Run it on another port with `--port` to keep both open.
 
 ## Tests

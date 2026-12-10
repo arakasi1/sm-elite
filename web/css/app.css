@@ -346,6 +346,11 @@ table.heard th:last-child { text-align: right; }
 .tx.idle { background: transparent; color: var(--muted); font-weight: 500; }
 .status { text-align: center; font-size: 0.84rem; line-height: 1.45; margin: 0.2rem 0 0.6rem; }
 .status .wx { font-weight: 700; }
+/* Fork feature (node roles): the hubs a repeater is in, beside its card title. */
+.card .hubs { margin-right: auto; font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.card .hubs.none { color: var(--danger); font-weight: 700; }
+.card h2 .sub { font-weight: 400; color: var(--muted); }
+.op-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.72em; font-weight: 700; vertical-align: 0.1em; }
 .alert-badge {
   margin-right: auto;
   max-width: 16rem;

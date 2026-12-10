@@ -20,6 +20,7 @@ const state = {
   socketRetry: 0,
   socketOpened: false,
   heardBuffer: null,
+  network: null,
 };
 
 const SOCKET_RETRY_MIN = 2000;
@@ -316,7 +317,7 @@ function renderControl() {
   for (const id of mine) {
     const option = document.createElement("option");
     option.value = id;
-    option.textContent = id;
+    option.textContent = nodeName(id);
     option.selected = id === state.local;
     select.append(option);
   }
@@ -452,7 +453,63 @@ function nodeRank(id) {
   return [number < 2000 ? 1 : 0, number];
 }
 
+// Fork feature (node roles): with roles configured, our nodes keep the config
+// file's order, as the server sends them, and go by their labels.
+function networkNode(id) {
+  if (!state.boot?.network) return null;
+  return (state.boot.nodes || []).find((node) => node.id === String(id)) || null;
+}
+
+function nodeLabel(id) {
+  return networkNode(id)?.label || "";
+}
+
+function nodeName(id) {
+  const label = nodeLabel(id);
+  return label ? `${label} · ${id}` : String(id);
+}
+
+// The label first and strong, then the operator tag, then the rest (number, node database text) quieter.
+function labelled(id, rest = "") {
+  const label = nodeLabel(id);
+  if (!label) return [rest];
+  const parts = [document.createElement("strong")];
+  parts[0].textContent = label;
+  const operatorTag = networkNode(id)?.operator;
+  if (operatorTag) {
+    const tag = document.createElement("span");
+    tag.className = "op-tag";
+    tag.textContent = operatorTag;
+    tag.title = `Repeater run by ${operatorTag}`;
+    parts.push(" ", tag);
+  }
+  const quiet = document.createElement("span");
+  quiet.className = "sub";
+  quiet.textContent = ` · ${rest}`;
+  parts.push(quiet);
+  return parts;
+}
+
+const HUB_NONE = "Not in a hub";
+
+function hubsText(id) {
+  const entry = state.network?.repeaters?.[String(id)];
+  if (!entry || !entry.hubs) return "";
+  if (!entry.hubs.length) return HUB_NONE;
+  return `In ${entry.hubs.map((hub) => nodeLabel(hub) || hub).join(", ")}`;
+}
+
 function compareNodes(a, b) {
+  if (state.boot?.network) {
+    const ids = allNodeIds();
+    const rankA = ids.indexOf(String(a));
+    const rankB = ids.indexOf(String(b));
+    if (rankA >= 0 || rankB >= 0) {
+      if (rankA < 0) return 1;
+      if (rankB < 0) return -1;
+      return rankA - rankB;
+    }
+  }
   const [groupA, numberA] = nodeRank(a);
   const [groupB, numberB] = nodeRank(b);
   return groupA - groupB || numberA - numberB || String(a).localeCompare(String(b));
@@ -475,6 +532,11 @@ function cardFor(id) {
       <tbody></tbody>
     </table>
     <details><summary>Link map</summary><svg class="map" role="img" aria-label="Link map"></svg></details>`;
+  if (networkNode(id)?.role === "repeater") {
+    const hubs = document.createElement("span");
+    hubs.className = "hubs";
+    card.querySelector("header .name").after(hubs);
+  }
   const later = [...$("nodes").querySelectorAll(".card")].find((other) => compareNodes(id, other.dataset.node) < 0);
   $("nodes").insertBefore(card, later || null);
   return card;
@@ -483,7 +545,8 @@ function cardFor(id) {
 function renderSnapshot(snap) {
   if (!state.selected.includes(snap.node)) return;
   const card = cardFor(snap.node);
-  card.querySelector(".name").textContent = `${snap.node} · ${snap.desc || "Node"}`;
+  card.querySelector(".name").replaceChildren(...labelled(snap.node, `${snap.node} · ${snap.desc || "Node"}`));
+  renderHubs(card);
   const meta = [];
   if (!snap.online) meta.push(snap.error || "offline");
   else meta.push(uptimeLabel(snap.uptime));
@@ -525,7 +588,7 @@ function renderSnapshot(snap) {
     }
     const cells = row.children;
     cells[0].textContent = conn.node;
-    cells[1].textContent = conn.desc || "";
+    cells[1].replaceChildren(...labelled(conn.node, conn.desc || ""));
     cells[2].textContent = clock(conn.since_unkey);
     cells[3].textContent = conn.elapsed || "";
     cells[4].textContent = conn.direction || "";
@@ -551,6 +614,13 @@ function renderSnapshot(snap) {
   drawMap(card.querySelector(".map"), snap);
   paintFavoriteLinks();
   paintTransmit();
+}
+
+function renderHubs(card) {
+  const box = card.querySelector(".hubs");
+  if (!box) return;
+  box.textContent = hubsText(card.dataset.node);
+  box.classList.toggle("none", box.textContent === HUB_NONE);
 }
 
 // Fork fix (quiet status block): a real alert is a compact badge beside the card title.
@@ -1230,7 +1300,7 @@ function renderHeard() {
     row.append(when);
     if (many) {
       const on = document.createElement("td");
-      on.textContent = entry.node;
+      on.textContent = nodeLabel(entry.node) || entry.node;
       row.append(on);
     }
     const node = document.createElement("td");
@@ -1238,7 +1308,7 @@ function renderHeard() {
       node.textContent = "RF";
       node.className = "muted";
     } else {
-      node.textContent = entry.source;
+      node.textContent = nodeName(entry.source);
       node.className = "node";
       node.addEventListener("click", () => chooseTarget(entry.source));
     }
@@ -1413,6 +1483,9 @@ function connectSocket() {
       renderVoters();
     } else if (message.type === "heard") {
       onHeard(message);
+    } else if (message.type === "network") {
+      state.network = message.data;
+      for (const card of $("nodes").querySelectorAll(".card")) renderHubs(card);
     }
   });
   socket.addEventListener("close", async () => {
@@ -1807,7 +1880,7 @@ function fillSoundsNodeSelect() {
   if (!pick || !wrap) return mine[0] || "";
   const preferred = sounds_state.node || state.local || mine[0] || "";
   const selected = mine.includes(preferred) ? preferred : (mine[0] || "");
-  pick.replaceChildren(...mine.map((id) => new Option(id, id, false, id === selected)));
+  pick.replaceChildren(...mine.map((id) => new Option(nodeName(id), id, false, id === selected)));
   wrap.hidden = mine.length < 2;
   return selected;
 }
@@ -1817,7 +1890,7 @@ function setSoundsNode(id) {
   if (!node) return;
   sounds_state.node = node;
   setLocalNode(node);
-  $("sounds-title").textContent = `Announce on ${node}`;
+  $("sounds-title").textContent = `Announce on ${nodeName(node)}`;
   const pick = document.querySelector("#sounds-node");
   if (pick && pick.value !== node && [...pick.options].some((option) => option.value === node)) {
     pick.value = node;
@@ -2127,7 +2200,7 @@ function resetScheduleForm() {
   const info = schedule_state.info;
   const form = $("schedule-form");
   form.reset();
-  form.node.replaceChildren(...info.nodes.map((id) => new Option(id, id, false, id === state.local)));
+  form.node.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
   form.kind.replaceChildren(...info.actions.map((item) => new Option(item.label, item.id)));
   form.sound.replaceChildren(...info.sounds.map((name) => new Option(name, name)));
   form.template.replaceChildren(...info.commands.map((item) => new Option(item.label, item.command)));
@@ -2142,7 +2215,7 @@ function editJob(job) {
   resetScheduleForm();
   const form = $("schedule-form");
   if (job) {
-    if (![...form.node.options].some((option) => option.value === job.node)) form.node.append(new Option(job.node, job.node));
+    if (![...form.node.options].some((option) => option.value === job.node)) form.node.append(new Option(nodeName(job.node), job.node));
     form.node.value = job.node;
     form.kind.value = job.action;
     form.target.value = job.target;
@@ -2497,7 +2570,7 @@ async function loadSystem() {
     renderSystem(info);
     $("system-title").textContent = `System · ${info.hostname}`;
     const nodes = $("db-node");
-    if (!nodes.options.length) nodes.replaceChildren(...info.nodes.map((id) => new Option(id, id, false, id === state.local)));
+    if (!nodes.options.length) nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
     $("system-status").textContent = `Updated ${new Date().toLocaleTimeString()}.`;
   } catch (error) {
     $("system-status").textContent = error.message;
@@ -2756,7 +2829,7 @@ async function openAdmin() {
     ? `Saving here is turned off: ${problems.join("; ")}.`
     : "The root helper is not installed, so saving files, reboot, and shutdown will fail. See deploy/smelite-admin.";
   const nodes = $("admin-node");
-  nodes.replaceChildren(...info.nodes.map((id) => new Option(id, id, false, id === state.local)));
+  nodes.replaceChildren(...info.nodes.map((id) => new Option(nodeName(id), id, false, id === state.local)));
   const files = $("admin-file");
   files.replaceChildren();
   for (const [group, label] of [["asterisk", "Asterisk"], ["sm-elite", "SM-Elite"]]) {

@@ -36,3 +36,11 @@ The action log (**System**, then **Action log**, admins only) records a result f
 **Turn it on:** nothing to set. This is a general fix (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"): it upgrades the existing admin-only action log on every site; the rest of the page is unchanged. Refusals from visitors who are not logged in are not recorded.
 
 **Settings:** `action_days` in `[history]` (default 90) sets how long entries are kept, as before. See [Action log](action-log.md).
+
+## Node roles, labels and hub membership
+
+Marks which of a site's nodes are hubs (nodes others join) and which are repeaters (nodes with a radio that join hubs), names them, and works out live which hubs each repeater is in. This is the base the later network features build on.
+
+- **Turn it on:** give nodes a `role = hub` or `role = repeater` in `nodes.ini`. With no role anywhere, the page is unchanged.
+- **What changes:** nodes are listed in the config file's order instead of by number; card titles, connection rows, Last heard and the node pickers lead with each node's label and keep its number ("Ridge Hill · 1990"); a partner repeater shows its operator tag; each repeater's card says which hubs it is in ("In Hub", or "Not in a hub" in red), read from its established links, never configured. While the page is open, every hub and repeater is polled so membership stays current.
+- **Settings** (per node in `nodes.ini`): `role`, `label`, `operator`, `exclusive` (repeaters, default `yes`), `control` (repeaters, default `direct`; read now, used by later network actions). Nodes in `multinodes` take these keys from a section named after their number with no `host`, which keeps the stanza's AMI login. See [Configuration](configuration.md#node-roles-labels-and-operators).

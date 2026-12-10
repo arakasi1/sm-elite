@@ -6,7 +6,7 @@
 | --- | --- |
 | `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `none` requires a login), `data_dir`, `demo`, `trusted_proxies` |
 | `[site]` | `title`, `callsign`, `location`, `welcome` |
-| `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`) |
+| `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive` and `control` ([below](#node-roles-labels-and-operators)) |
 | `[favorites]` | `directory` holding Supermon-style `favorites.ini` files |
 | `[commands]` | `file` with the command templates for the More commands menu |
 | `[database]` | `url`, `file`, `private` (your own node names, see [Private node names](node-names.md)), `refresh_minutes` for the AllStar node directory |
@@ -16,5 +16,53 @@
 | `[sounds]` | `directory`, `voices` (Piper `.onnx` models), `piper`, `sox`, `max_chars` (see [Announce](announce.md)) |
 | `[system]` | `services` to show on the System page |
 | `[dvswitch]` | `file` with the DVSwitch bridges and talkgroups (default `dvswitch.ini`, see [DVSwitch](dvswitch.md)) |
+
+## Node roles, labels and operators
+
+These `nodes.ini` keys describe a linked network: hubs that other nodes join, and repeaters that join them. They are a [fork feature](fork-features.md#node-roles-labels-and-hub-membership). A site that sets no `role` anywhere sees the page as before, `label` included (it names the node's button in the node bar only).
+
+| Key | Values | Meaning |
+| --- | --- | --- |
+| `role` | `hub` or `repeater` | `hub`: a node others join, often with no radio of its own. `repeater`: a node with a radio that joins hubs. Any other value is ignored with a warning in the log. |
+| `label` | text | The name the page uses for the node, with its number kept beside it |
+| `operator` | text, e.g. `VRA` | For a repeater another group owns: shown as a tag after its label |
+| `exclusive` | `yes` (default) or `no` | Repeaters: `yes` means it should sit in at most one hub; `no` means it may sit in several. Either way, a repeater linked to several hubs is listed in all of them; the setting is read now and used by later network features |
+| `control` | `direct` (default) or `hub` | Repeaters: how later network actions reach it. `direct` uses the repeater's own AMI login; `hub` has the hubs dial and drop it, for repeaters whose login is read-only |
+
+Once any node has a role:
+
+- The page lists nodes in this file's order (each stanza, then the nodes in its `multinodes`), not by node number.
+- Card titles, connection rows, Last heard and the node pickers show the label first, then the number: "Ridge Hill · 1990 · N0RDG Ridge Hill 146.640".
+- Each repeater's card says which hubs it is in, read from its live links: a repeater is in a hub while it has an established link to a node whose role is `hub`. Membership is never configured. "Not in a hub" shows in red.
+- While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
+
+Nodes listed in `multinodes` share their stanza's AMI login and have no section of their own. To give one a role or label, add a section named after its number with no `host`; it keeps using the login of the stanza that lists it, so there is still one AMI connection per host:
+
+```ini
+[1993]
+host = 127.0.0.1
+user = admin
+pass = change-me
+role = hub
+label = Hub
+multinodes = 1994,1995
+
+[1994]
+role = hub
+label = Event 1
+
+[1995]
+role = hub
+label = Event 2
+
+[1990]
+host = 192.0.2.10
+user = readonly
+pass = change-me
+role = repeater
+label = Ridge Hill
+```
+
+Only `role`, `label`, `operator`, `exclusive` and `control` are read from such a section. A hostless section whose number isn't in any `multinodes` is ignored with a warning. Older SM-Elite versions skip these sections, so the file still loads there.
 
 The root helper that saves files works only in fixed folders: `/etc/asterisk`, `/etc/sm-elite`, and `/usr/local/share/asterisk/sounds`. You can point `[admin] config_dir`, `[sounds] directory`, or the config file itself (`--config`, `SMELITE_CONFIG`) somewhere else, and SM-Elite will read from there, but the Admin page then refuses to save those files, restore them from a settings backup, or save and delete announcements. Playing existing sounds still works. See [Admin](admin.md).

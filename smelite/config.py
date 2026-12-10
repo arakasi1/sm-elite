@@ -2,7 +2,8 @@
 
 Node stanzas accept both Allmon3 (``pass``) and supermon-ng (``passwd``).
 A stanza with ``nodes=`` and no host is a menu group. ``multinodes`` lists
-extra node numbers that share the stanza's AMI login.
+extra node numbers that share the stanza's AMI login. A hostless section
+named after one of those numbers sets its role, label and operator.
 """
 
 from __future__ import annotations
@@ -11,12 +12,27 @@ import configparser
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .stats import STATS_MAX_GAP, STATS_MIN_GAP
 
 log = logging.getLogger("smelite")
+
+
+ROLES = ("hub", "repeater")
+CONTROL_MODES = ("direct", "hub")
+
+
+@dataclass
+class NodeInfo:
+    """A node's part in the network (fork feature: node roles). No role = today's behaviour."""
+
+    label: str = ""
+    role: str = ""
+    operator: str = ""
+    exclusive: bool = True
+    control: str = "direct"
 
 
 @dataclass
@@ -32,6 +48,14 @@ class NodeConfig:
     voters: list[str] = field(default_factory=list)
     extras: list[str] = field(default_factory=list)
     label: str = ""
+    # Fork feature (node roles): role, operator, exclusive and control; the label is ``label`` above.
+    network: NodeInfo = field(default_factory=NodeInfo)
+    # Roles and labels of the multinodes, from their own hostless sections.
+    extra_info: dict[str, NodeInfo] = field(default_factory=dict)
+
+    def info(self) -> NodeInfo:
+        """This node's part in the network, with its label."""
+        return replace(self.network, label=self.label)
 
     def ami(self) -> dict:
         return {
@@ -109,6 +133,30 @@ class Settings:
             found.extend(node.extras)
         return found
 
+    def node_info(self, node_id: str) -> NodeInfo:
+        """Role, label and operator of one of our nodes; empty for any other node."""
+        for node in self.nodes:
+            if node.node == node_id:
+                return node.info()
+            if node_id in node.extras:
+                return node.extra_info.get(node_id, NodeInfo())
+        return NodeInfo()
+
+    def has_roles(self) -> bool:
+        """True when any node has a role, which turns the fork's network features on."""
+        return any(self.node_info(node).role for node in self.monitored_ids())
+
+    def display_key(self, node: str) -> tuple:
+        """Sort key for showing nodes: file order once roles are set, else node_order; other nodes after ours."""
+        ids = self.monitored_ids()
+        if node in ids and self.has_roles():
+            return (0, ids.index(node), 0, "")
+        return (1, *node_order(node))
+
+    def display_order(self) -> list[str]:
+        """Every node we watch, in the order the page shows them (see ``display_key``)."""
+        return sorted(dict.fromkeys(self.monitored_ids()), key=self.display_key)
+
 
 PRIVATE_NODE_LIMIT = 2000
 
@@ -125,6 +173,30 @@ def _split_nodes(value: str) -> list[str]:
     return [part.strip() for part in value.split(",") if part.strip()]
 
 
+# Fork feature (node roles): role, label, operator, exclusive and control from a node's section.
+def _choice(entry: configparser.SectionProxy, key: str, allowed: tuple[str, ...], default: str) -> str:
+    value = entry.get(key, "").strip().lower()
+    if not value:
+        return default
+    if value not in allowed:
+        log.warning("nodes.ini [%s]: ignoring %s = %s (expected %s)", entry.name, key, value, " or ".join(allowed))
+        return default
+    return value
+
+
+def _node_info(entry: configparser.SectionProxy) -> NodeInfo:
+    exclusive = entry.get("exclusive", "").strip().lower()
+    if exclusive and exclusive not in {"yes", "true", "1", "no", "false", "0"}:
+        log.warning("nodes.ini [%s]: ignoring exclusive = %s (expected yes or no)", entry.name, exclusive)
+    return NodeInfo(
+        label=entry.get("label", "").strip(),
+        role=_choice(entry, "role", ROLES, ""),
+        operator=entry.get("operator", "").strip(),
+        exclusive=exclusive not in {"no", "false", "0"},
+        control=_choice(entry, "control", CONTROL_MODES, "direct"),
+    )
+
+
 def _load_nodes(path: Path) -> tuple[list[NodeConfig], list[GroupConfig]]:
     if not path.is_file():
         return [], []
@@ -132,6 +204,8 @@ def _load_nodes(path: Path) -> tuple[list[NodeConfig], list[GroupConfig]]:
     parser.read(path, encoding="utf-8")
     nodes: list[NodeConfig] = []
     groups: list[GroupConfig] = []
+    # Fork feature (node roles): multinodes' own sections.
+    hostless: list[configparser.SectionProxy] = []
     for section in parser.sections():
         entry = parser[section]
         host = entry.get("host", "").strip()
@@ -143,9 +217,15 @@ def _load_nodes(path: Path) -> tuple[list[NodeConfig], list[GroupConfig]]:
                 system=entry.get("system", "Groups"),
             ))
             continue
+        # Fork feature (node roles): a section with no host names a multinode.
+        if not host and section.strip():
+            hostless.append(entry)
+            continue
         if not host or not section.strip():
             continue
         password = entry.get("pass", "") or entry.get("passwd", "")
+        # Fork feature (node roles): the node's role, label and operator.
+        info = _node_info(entry)
         nodes.append(NodeConfig(
             node=section.strip(),
             host=host,
@@ -157,8 +237,16 @@ def _load_nodes(path: Path) -> tuple[list[NodeConfig], list[GroupConfig]]:
             system=entry.get("system", "Nodes").strip() or "Nodes",
             voters=_split_nodes(entry.get("voters", "")),
             extras=_split_nodes(entry.get("multinodes", "")),
-            label=entry.get("label", "").strip(),
+            label=info.label,
+            network=info,
         ))
+    # Fork feature (node roles): a hostless section names a multinode, which keeps its stanza's AMI login.
+    for entry in hostless:
+        owner = next((node for node in nodes if entry.name.strip() in node.extras), None)
+        if owner is None:
+            log.warning("nodes.ini [%s]: no host and not in any multinodes; ignored", entry.name)
+            continue
+        owner.extra_info[entry.name.strip()] = _node_info(entry)
     return nodes, groups
 
 
