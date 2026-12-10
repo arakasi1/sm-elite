@@ -801,8 +801,8 @@ class ScheduleLoopTests(unittest.IsolatedAsyncioTestCase):
         ):
             await asyncio.wait_for(engine._schedule_loop(), 2)
         self.assertEqual(schedule.jobs.call_count, 2)
-        # The failed window is not offered again.
-        self.assertGreaterEqual(windows[1][0], windows[0][1])
+        # A failed minute is not advanced past, so the next pass can retry it.
+        self.assertLess(windows[1][0], windows[0][1])
         self.assertEqual(len(logged.records), 1)
         self.assertIn("schedule", logged.output[0])
 
