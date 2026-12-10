@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fork guardrail: Actions are off on the fork, so these checks run before every commit.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+echo "pre-commit: pyflakes checks"
+python3 -m flake8 --select=F smelite deploy/*.py tests
+
+echo "pre-commit: node --check"
+for file in web/js/*.js; do
+  node --check "$file"
+done
+
+echo "pre-commit: unit tests"
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -q 2>&1 | tail -20

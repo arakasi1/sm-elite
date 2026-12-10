@@ -42,6 +42,8 @@ It keeps its users and history in `data/hub-demo/`, apart from the stock demo's.
 python3 -m unittest discover -s tests
 ```
 
+This fork's Actions are turned off, so a pre-commit hook runs the checks instead: the pyflakes checks (`python3 -m flake8 --select=F`), `node --check` on every script in `web/js/`, and the test suite. Turn it on once per clone with `git config core.hooksPath .githooks`. `tests/test_registries.py` checks the lists that are easy to forget: every database is in the settings backup, every script and stylesheet is in `ASSETS`, and every write route has an action-log name.
+
 ## Building the package
 
 ```bash

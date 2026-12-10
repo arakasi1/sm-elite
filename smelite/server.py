@@ -155,8 +155,8 @@ def _setup_code_required(engine: Engine) -> bool:
 
 
 async def _close_sockets(app: web.Application) -> None:
-    for socket in list(app["engine"].hub.clients):
-        await socket.close(code=WSCloseCode.GOING_AWAY, message=b"server restarting")
+    for client in list(app["engine"].hub.clients):
+        await client.close(code=WSCloseCode.GOING_AWAY, message=b"server restarting")
 
 
 async def _stop(app: web.Application) -> None:

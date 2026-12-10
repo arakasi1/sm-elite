@@ -1,6 +1,5 @@
 """Last heard by origin: the API, the live feed and the settings around transmissions."""
 
-import asyncio
 import tempfile
 import textwrap
 import time

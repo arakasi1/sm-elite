@@ -893,7 +893,7 @@ class Engine:
                 if response.status != 200:
                     return self.stats.observe(Sample(node=node, error=f"stats HTTP {response.status}", at=now), now)
                 payload = await response.json(content_type=None)
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
             return self.stats.observe(Sample(node=node, error="stats unavailable", at=now), now)
         try:
             sample = parse_stats_payload(node, payload, now)
