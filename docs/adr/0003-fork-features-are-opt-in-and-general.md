@@ -20,3 +20,7 @@ The fork's rework (#25) began as a DARC dashboard. Upstream doesn't take issues 
 - Some features take a little more design (settings, two control modes, `exclusive = no`) than a DARC-only version would.
 - Every ticket's tests include the no-roles case.
 - If upstream wants a feature, it can take that feature's commits without our branding.
+
+## Exceptions
+
+Two changes ship to every site as general fixes, by decision on 2026-12-09: the quiet SkywarnPlus-NG status output with machine stats in the header pill (#27), and the side panel order with Find a node and Favorites shown only to users who can control a node (#28). Both are listed on the Fork features page as general fixes.

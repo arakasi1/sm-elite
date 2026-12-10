@@ -67,6 +67,7 @@ Everything is original code, apart from the node status updater, which comes fro
 | [Action log](docs/action-log.md) | what is recorded and for how long |
 | [Admin tools](docs/admin.md) | the Admin page and how SM-Elite gets root access |
 | [Settings backup](docs/backup.md) | downloading and restoring config, users, and history |
+| [Fork features](docs/fork-features.md) | what this fork adds to upstream SM-Elite and how to turn each feature on |
 | [Development](docs/development.md) | demo mode, tests, building the package, releasing, code layout |
 
 ## Install on a node
