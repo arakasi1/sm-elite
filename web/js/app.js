@@ -1006,6 +1006,8 @@ function renderFinder(items) {
   host.replaceChildren();
   const linked = linkedIds();
   const saved = new Set(state.favorites.map((item) => item.node).filter(Boolean));
+  // Fork feature (Advanced drawer): Monitor is admin-only on a hub network.
+  const monitor = !state.boot.network || admin();
   const table = document.createElement("table");
   table.className = "finder";
   const head = document.createElement("tr");
@@ -1041,10 +1043,10 @@ function renderFinder(items) {
           chooseTarget(item.node);
           sendCommand("connect");
         }, linked.has(item.node)),
-        smallButton("Monitor", () => {
+        ...(monitor ? [smallButton("Monitor", () => {
           chooseTarget(item.node);
           sendCommand("monitor");
-        }, linked.has(item.node)),
+        }, linked.has(item.node))] : []),
         smallButton(saved.has(item.node) ? "Saved" : "+ Favorite", async () => {
           try {
             const label = [item.call, item.desc].filter(Boolean).join(" ");
@@ -2232,6 +2234,9 @@ function renderScheduleList() {
     head.append(Object.assign(document.createElement("th"), { textContent: label }));
   }
   const body = table.createTBody();
+  // Fork feature (Advanced drawer): the server only lists the actions this user
+  // may schedule, and refuses pausing or running the others on a hub network.
+  const offered = new Set((schedule_state.info?.actions || []).map((item) => item.id));
   for (const job of jobs) {
     const row = body.insertRow();
     if (!job.enabled) row.className = "paused";
@@ -2245,8 +2250,10 @@ function renderScheduleList() {
     actions.className = "row-actions";
     actions.append(
       smallButton("Edit", () => editJob(job)),
-      smallButton(job.enabled ? "Pause" : "Resume", () => toggleJob(job)),
-      smallButton("Run now", () => runJob(job)),
+      ...(offered.has(job.action) ? [
+        smallButton(job.enabled ? "Pause" : "Resume", () => toggleJob(job)),
+        smallButton("Run now", () => runJob(job)),
+      ] : []),
       smallButton("Remove", () => removeJob(job)),
     );
   }
