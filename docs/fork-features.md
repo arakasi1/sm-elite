@@ -82,6 +82,18 @@ With node roles set, operators and admins control the network from the strip and
 - The pickers list the hubs (or, for Add, our repeaters) first, then favorites, then a node directory search, as number · callsign · description. Links are always permanent; there is no checkbox.
 - **Who may act:** operators and admins, on nodes their account may control. A change must be allowed on every one of the site's nodes it touches: the repeater, the hub it joins and the hubs it leaves. Every action is logged with its result (`move`, `add to hub`, `remove from hub`, `disconnect repeater`, `undo`) and the link commands sent.
 - **Control mode:** with `control = direct` (the default) the commands go to the repeater's own AMI login, so the repeater dials. With `control = hub` the hub dials the repeater and the old hub drops it, for repeaters whose login is read-only; such a repeater can only be moved between hubs, since no hub can make it dial an outside node. In the hub demo the repeaters use `hub`.
-- The old control bar stays as it was for now.
+- The old control bar became the admin-only [Advanced drawer](#advanced-drawer-announce-and-schedule-on-hub-menus).
 - **Turn it on:** give nodes a `role` in `nodes.ini`. With no roles the routes don't exist (404) and the page is unchanged.
 - **Settings** (per repeater in `nodes.ini`): `control` and `exclusive`. See [Configuration](configuration.md#node-roles-labels-and-operators).
+
+## Advanced drawer, Announce and Schedule on hub menus
+
+With node roles set, the old control bar (local node, target, Permanent and Disconnect first, Connect / Monitor / Local monitor / Disconnect / Disconnect all / DTMF, More commands) is retired for managers: the [manager verbs](#manager-verbs-move-add-remove-disconnect-undo) are their controls.
+
+- **Operators** no longer see the control bar.
+- **Admins** get it folded into a closed **Advanced** drawer under the node buttons. It works as the bar always has, with Who can connect (and DVSwitch, where a bridge is set up) beside it. It stays open or closed across node picks for the browser tab.
+- **Announce and Schedule** move to a **More** menu on each hub card, with that hub as the node: Announce plays on the hub (no node picker), and Schedule opens with the hub picked. The menu shows only to users who may control that hub.
+- **Refused to non-admins on the server:** Disconnect all, DTMF, Monitor, Local monitor, `commands.ini` commands (**More commands**), and Connect with Disconnect first (which sends a Disconnect all first). They answer 403 and the refusal is in the action log. The scheduler follows the same rule: operators aren't offered a scheduled Disconnect all, Monitor, Local monitor or Command, can't save one or Run now one, and such a job an operator saved before roles were set is skipped when it comes due ("skipped: only admins may schedule disconnect all on a hub network"). Every other control bar route (Connect, Disconnect) still works for operators.
+- **A hub without the root helper:** saving typed text and uploading sounds go through the [root helper](admin.md#root-access). On a site with roles, the dashboard checks the helper when an admin opens Announce; when `[admin] enabled = no`, or the helper doesn't answer (no sudoers rule), Save and Upload are hidden and the dialog says why. Typed speech and the sounds already in the sounds folder still play, since neither needs the helper.
+- **Turn it on:** give nodes a `role` in `nodes.ini`. With no roles the control bar, Announce and Schedule are unchanged, operators may still Disconnect all, send DTMF, monitor and run `commands.ini` commands, and the Announce dialog never checks the helper.
+- **Settings:** none of its own; `[admin] enabled` decides whether Announce offers saving and uploading on a site with roles.

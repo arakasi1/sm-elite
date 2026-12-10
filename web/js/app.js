@@ -309,9 +309,16 @@ function renderControl() {
   const bar = $("control");
   bar.replaceChildren();
   const mine = commandableNodes();
+  if (mine.length && !mine.includes(state.local)) state.local = mine[0];
+  // Fork feature (Advanced drawer): with node roles, only admins get this bar (js/advanced.js).
+  // Find a node and Favorites still link from state.local; Disconnect first is admin-only there.
+  if (state.boot.network && !admin()) {
+    bar.hidden = true;
+    state.dropFirst = false;
+    return;
+  }
   bar.hidden = !mine.length;
   if (!mine.length) return;
-  if (!mine.includes(state.local)) state.local = mine[0];
   const local = field("Local node");
   const select = document.createElement("select");
   select.id = "local-node";
@@ -355,11 +362,11 @@ function renderControl() {
   if (operator()) {
     const tools = document.createElement("div");
     tools.className = "ctl-tools";
-    tools.append(
-      actionButton("Announce", openSounds),
-      actionButton("Who can connect", openAccess),
-      actionButton("Schedule", openSchedule),
-    );
+    // With node roles, Announce and Schedule are on each hub card's menu instead.
+    const hubMenus = Boolean(state.boot.network);
+    if (!hubMenus) tools.append(actionButton("Announce", openSounds));
+    tools.append(actionButton("Who can connect", openAccess));
+    if (!hubMenus) tools.append(actionButton("Schedule", openSchedule));
     if (dvsNodes().length) tools.append(actionButton("DVSwitch", openDvswitch));
     head.append(tools);
   }
@@ -397,6 +404,7 @@ function renderControl() {
   });
   actions.append(custom);
   bar.append(head, actions);
+  if (state.boot.network) foldAdvanced(bar);
 }
 
 function field(text) {

@@ -2,6 +2,8 @@
 
 Operators open **Schedule** in the control bar to add an action: pick the node, the action (connect, monitor, local monitor, disconnect, disconnect all, play a saved sound, or a command from `commands.ini`), the time, and either the days of the week it repeats on or a single date. A Tuesday net might be a permanent connect to the net's hub at 19:55 and a disconnect at 21:05; a special event net can run once on its date.
 
+On a site with [node roles](fork-features.md#advanced-drawer-announce-and-schedule-on-hub-menus), Schedule is in each hub card's **More** menu and opens with that hub picked as the node. There, Disconnect all, Monitor, Local monitor and commands from `commands.ini` are for admins only: operators aren't offered them and can't add or Run now one, and one an operator added earlier is skipped when it comes due.
+
 - Times use the node's own clock and time zone, shown at the top of the dialog.
 - Each action runs with the permissions of the user who added or last edited it, at the moment it runs. Removing that user, or limiting them to other nodes, stops their scheduled actions; the last run column then says why it was skipped.
 - Operators see and manage the scheduled actions on the nodes they may control; admins see all of them.

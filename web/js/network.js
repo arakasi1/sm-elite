@@ -135,6 +135,7 @@ function hubCardFor(id) {
     </table>`;
   card.querySelector(".hub-name").replaceChildren(...labelled(id, id));
   fillHubVerbs(card, id); // Fork feature (manager verbs): js/verbs.js
+  fillHubMenu(card, id); // Fork feature (Advanced drawer): js/advanced.js
   insertInOrder($("hub-cards"), card, id, "hub");
   paintHubCounts(card);
   return card;

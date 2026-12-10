@@ -2,6 +2,8 @@
 
 Operators open **Announce** in the control bar to type text and play it with Piper text-to-speech, or to play a saved sound, on this node's radio only or on this node and every connected link. When the account can control more than one node, a **Node** menu picks which local node to announce on (it starts on the control bar's local node). A saved sound can also be played by a [scheduled action](schedule.md).
 
+On a site with [node roles](fork-features.md#advanced-drawer-announce-and-schedule-on-hub-menus), Announce is in each hub card's **More** menu and plays on that hub. There, when the root helper isn't usable (`[admin] enabled = no`, or no sudoers rule), admins see why saving and uploading are unavailable instead of the Save and Upload controls; typed speech and saved sounds still play.
+
 **When** picks how it plays:
 
 - **Polite** (the default) waits until nobody is talking on the node, neither on its own receiver nor on a link, and plays once it has been quiet for a moment. If the node stays busy for 5 minutes it gives up, and the [action log](action-log.md) says so. Only one announcement can wait per node at a time.

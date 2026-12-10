@@ -9,6 +9,11 @@ actually drops; code 1 is ignored on a permanent link.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # Fork feature (Advanced drawer): refuses_advanced's types only.
+    from .auth import User
+    from .config import Settings
 
 NODE_RE = re.compile(r"^[0-9]{1,8}$")
 DTMF_RE = re.compile(r"^[0-9*#A-Da-d]+$")
@@ -102,3 +107,26 @@ def action_command(
             raise CommandError("missing command")
         return expand_template(template, local, target)
     raise CommandError("unknown action")
+
+
+# Fork feature (Advanced drawer): with node roles, managers use the verbs and
+# only admins get the old control bar. Disconnect all takes every link down at
+# once, DTMF and commands.ini commands reach the node's own functions, and
+# Monitor and Local monitor make links the verbs don't, so all of them are
+# admin-only on such a site, from the control bar and the scheduler alike.
+# "custom" is the control bar's commands.ini action, "command" the scheduler's.
+ADVANCED_ACTIONS = frozenset({"disconnect_all", "dtmf", "monitor", "local_monitor", "custom", "command"})
+LINKING_ACTIONS = frozenset({"connect", "monitor", "local_monitor"})
+
+
+def refuses_advanced(settings: Settings, user: User, action: str, *, disconnect_first: bool = False) -> bool:
+    """Whether ``user`` is refused ``action`` because it is admin-only on a hub network.
+
+    A link with Disconnect first counts too: it sends a Disconnect all before
+    linking. Every path that sends a command for a user (the control bar, and
+    the scheduler when a job is saved, run now, or run on time) asks this first.
+    """
+    name = action.strip().lower()
+    if name not in ADVANCED_ACTIONS and not (disconnect_first and name in LINKING_ACTIONS):
+        return False
+    return settings.has_roles() and not user.allows("admin")

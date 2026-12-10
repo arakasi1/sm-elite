@@ -6,7 +6,7 @@ The first visit asks for the admin account (see [Install](install.md) for the se
 - **Operators** also control nodes, optionally limited to certain node numbers, and get Announce, Schedule, Who can connect, DVSwitch, and the System page.
 - **Admins** also manage users and the [admin tools](admin.md).
 
-The control bar shows only for operators and admins, and lists only the nodes their account may control. Visitors who are not logged in can watch when `public = read` in `[server]`; with `public = none` they see nothing until they log in.
+The control bar shows only for operators and admins, and lists only the nodes their account may control. On a site with [node roles](fork-features.md#advanced-drawer-announce-and-schedule-on-hub-menus), operators use the manager verbs instead, and only admins get the control bar, folded into an **Advanced** drawer; Disconnect all, DTMF, Monitor, Local monitor and `commands.ini` commands are refused to operators there. Visitors who are not logged in can watch when `public = read` in `[server]`; with `public = none` they see nothing until they log in.
 
 Anyone logged in can change their own password with **Account** in the header. It asks for the current password, and logs out every other browser signed in as that user.
 

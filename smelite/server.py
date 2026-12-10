@@ -26,7 +26,7 @@ from .admin import ASTERISK_ACTIONS, POWER_ACTIONS, AdminError
 from .ami import AmiError
 from .astdb import search_directory
 from .auth import User, setup_code, setup_code_matches
-from .commands import NODE_RE, CommandError, action_command, check_command
+from .commands import NODE_RE, CommandError, action_command, check_command, refuses_advanced
 from .favorites import Favorite, add_favorite, list_files, load_file, remove_favorite, save_file
 from .monitor import Engine
 from .schedule import ACTIONS as SCHEDULE_ACTIONS, Job, validate
@@ -331,7 +331,8 @@ async def icon(request: web.Request) -> web.StreamResponse:
 # Fork feature (repeater strip): network.js and network.css hold the hub layout;
 # (manager verbs) verbs.js and verbs.css its controls.
 ASSETS = (
-    "js/theme.js", "js/network.js", "js/verbs.js", "js/app.js", "css/app.css", "css/network.css", "css/verbs.css",
+    "js/theme.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/app.js",
+    "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css",
 )
 
 
@@ -968,7 +969,8 @@ async def sounds_get(request: web.Request) -> web.Response:
     user = _require(request, "operator")
     if user is None:
         raise web.HTTPUnauthorized(text=json.dumps({"error": "operator required"}), content_type="application/json")
-    return web.json_response({
+    # Fork feature (Advanced drawer): built up, so a hub can say the root helper is off.
+    reply = {
         "tts": engine.sounds.tts_ready(),
         "voices": engine.sounds.voices(),
         "library": engine.sounds.library(),
@@ -976,7 +978,13 @@ async def sounds_get(request: web.Request) -> web.Response:
         "can_save": user.allows("admin"),
         "can_upload": user.allows("admin") and engine.sounds.upload_ready(),
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-    })
+    }
+    if engine.settings.has_roles() and user.allows("admin"):
+        # Fork feature (Advanced drawer): a hub may run without the root helper
+        # ([admin] enabled = no), so the hub menu's Announce offers only what plays.
+        helper = engine.admin.enabled and await engine.admin.check()
+        reply.update(helper=helper, can_save=helper, can_upload=helper and reply["can_upload"])
+    return web.json_response(reply)
 
 
 async def sounds_speak(request: web.Request) -> web.Response:
@@ -1427,7 +1435,11 @@ async def schedule_get(request: web.Request) -> web.Response:
     return web.json_response({
         "jobs": [job.as_dict() for job in _schedule(engine).jobs() if job.node in nodes or user.allows("admin")],
         "nodes": nodes,
-        "actions": [{"id": key, "label": label} for key, label in SCHEDULE_ACTIONS.items()],
+        "actions": [
+            # Fork feature (Advanced drawer): only the actions this user may schedule.
+            {"id": key, "label": label} for key, label in SCHEDULE_ACTIONS.items()
+            if not refuses_advanced(engine.settings, user, key)
+        ],
         "commands": [{"label": item.label, "command": item.command} for item in engine.settings.commands],
         "sounds": [entry["name"] for entry in engine.sounds.library()],
         "timezone": now.tzname() or "",
@@ -1443,6 +1455,8 @@ async def _job_from_body(request: web.Request) -> Job:
     body = await _json(request)
     node = str(body.get("node") or "").strip()
     user = _access_node(request, node, "operator")
+    # Fork feature (Advanced drawer).
+    _refuse_advanced(request, user, str(body.get("action") or ""))
     days = body.get("days")
     job = Job(
         node=node,
@@ -1528,6 +1542,8 @@ async def schedule_delete(request: web.Request) -> web.Response:
 async def schedule_run(request: web.Request) -> web.Response:
     engine: Engine = request.app["engine"]
     job = _schedule_job(request)
+    # Fork feature (Advanced drawer).
+    _refuse_advanced(request, request["user"], job.action)
     result = await engine.run_scheduled(job, by=request["user"].name, peer=request.remote or "")
     return web.json_response({"result": result, "job": engine.schedule.get(job.id).as_dict()})
 
@@ -1550,6 +1566,9 @@ async def command(request: web.Request) -> web.Response:
         return web.json_response({"error": "not allowed on this node"}, status=403)
     action = str(body.get("action") or "").strip().lower()
     target = str(body.get("target") or "").strip() or None
+    # Fork feature (Advanced drawer): admin-only actions on a hub network.
+    if refuses_advanced(engine.settings, user, action, disconnect_first=bool(body.get("disconnect_first"))):
+        return web.json_response({"error": ADVANCED_REFUSED}, status=403)
     if action == "custom":
         configured = {item.command for item in engine.settings.commands}
         if str(body.get("template") or "") not in configured:
@@ -1580,6 +1599,16 @@ async def command(request: web.Request) -> web.Response:
     _log(request, label, node=local, target=target or "", detail=" · ".join(filter(None, [extra, built, rejected and first])),
          result=FAILED if rejected else DONE)
     return web.json_response({"ok": True, "command": built, "detail": detail[:4000]})
+
+
+# Fork feature (Advanced drawer): commands.refuses_advanced decides; this is what a refusal says.
+ADVANCED_REFUSED = "admin required: this is in the Advanced drawer"
+
+
+def _refuse_advanced(request: web.Request, user: User, action: str) -> None:
+    """Answer 403 when ``action`` is admin-only on this hub network and ``user`` is not an admin."""
+    if refuses_advanced(request.app["engine"].settings, user, action):
+        raise web.HTTPForbidden(text=json.dumps({"error": ADVANCED_REFUSED}), content_type="application/json")
 
 
 # Fork feature (manager verbs): Move, Add, Remove, Disconnect and Undo, only

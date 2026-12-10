@@ -1,0 +1,27 @@
+/* Fork feature (Advanced drawer): only used when nodes have roles (js/advanced.js). */
+/* Closed, the drawer is one line and doesn't follow the page down. */
+.control.advanced { display: block; position: static; padding: 0.45rem 0.95rem; box-shadow: none; }
+.control.advanced.advanced-open { position: sticky; padding: 0.8rem 0.95rem; box-shadow: var(--shadow); }
+.advanced-drawer > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.75rem;
+  cursor: pointer;
+  user-select: none;
+}
+.advanced-title { font-weight: 600; }
+.advanced-title::before { content: "▸ "; color: var(--muted); }
+.advanced-drawer[open] .advanced-title::before { content: "▾ "; }
+.advanced-hint { font-size: 0.8rem; }
+.advanced-body { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+
+.hub-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+/* Sized and drawn like the verbs' Add button beside it. */
+.hub-menu > summary {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}

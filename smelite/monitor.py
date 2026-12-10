@@ -21,7 +21,7 @@ import aiohttp
 
 from . import access, demo
 from .actions import DONE, FAILED, REFUSED, ActionLog
-from .commands import action_command, check_command
+from .commands import action_command, check_command, refuses_advanced
 from .schedule import ACTIONS, Job, ScheduleStore, due_minutes
 from .admin import ASTERISK_ACTIONS, AdminTools
 from .dvswitch import DVSwitch
@@ -855,6 +855,9 @@ class Engine:
             return f"skipped: the account {job.owner} was removed"
         if job.node not in self.settings.monitored_ids() or not owner.can_command(job.node):
             return f"skipped: {job.owner} may not control {job.node}"
+        # Fork feature (Advanced drawer): rechecked when it runs, for jobs saved before roles were set.
+        if refuses_advanced(self.settings, owner, job.action):
+            return f"skipped: only admins may schedule {ACTIONS.get(job.action, job.action).lower()} on a hub network"
         try:
             if job.action == "play":
                 await self.play_sound(job.node, self.sounds.resolve(job.sound), job.scope, job.owner)

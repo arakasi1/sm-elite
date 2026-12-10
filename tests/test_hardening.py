@@ -438,7 +438,7 @@ class FailureTrackingTests(unittest.TestCase):
 
 class WebHardeningTests(AioHTTPTestCase):
     async def get_application(self):
-        settings = SimpleNamespace(public="read", monitored_ids=lambda: ["1998"], commands=[])
+        settings = SimpleNamespace(public="read", monitored_ids=lambda: ["1998"], commands=[], has_roles=lambda: False)
         self.subscribed = []
         self.engine = SimpleNamespace(
             settings=settings,
