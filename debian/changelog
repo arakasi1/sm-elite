@@ -1,3 +1,17 @@
+sm-elite (0.2.24+fork3) unstable; urgency=medium
+
+  * Repeater key-ups are now exact: each repeater's RF key-ups and
+    kerchunks come from app_rpt's AMI key events (RPT_RXKEYED), so short
+    key-ups between polls, including those app_rpt's kerchunk filter keeps
+    off the air, are counted. It uses one more AMI session per repeater
+    host, with `Events: call`; the login needs `read = call`. While that
+    session is down or its login sends no events, key-ups are counted from
+    polls as before. Turn it off per repeater with `key_events = no` in
+    nodes.ini. Only with node roles.
+  * Fix: telemetry TX is read from RPT_ETXKEYED (was RPT_TXEKEYED).
+
+ -- Cody Anderson <cody@arakasi.net>  Thu, 10 Dec 2026 18:24:49 -0700
+
 sm-elite (0.2.24+fork2) unstable; urgency=medium
 
   * Air time: each repeater's transmitter time now comes from app_rpt's own
