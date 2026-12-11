@@ -18,6 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from smelite import ami
 from smelite.admin import tail_lines
 from smelite.auth import AuthStore, User
+from smelite.monitor import Hub
 from smelite.server import SECURITY_HEADERS, _recent_failures, command, guard, headers, health, websocket
 
 STATUS_SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "ast_node_status_update.py"
@@ -920,3 +921,45 @@ class HealthHostFactsReadTests(HealthHostFactsTests):
 
     async def test_none_hides_host_from_anonymous_and_keeps_the_rest(self):
         self.assertIn("host", await self.reply())
+
+
+class SocketSnapshotTests(AioHTTPTestCase):
+    """What a page receives on /ws: host vars stay on the server, live or replayed."""
+
+    SNAPSHOT = {
+        "node": "1998",
+        "online": True,
+        "vars": {"cpu_temp": "41", "ALERT": "Flood Watch", "WX": "Rain", "DISK": "40%"},
+        "status": {"alert": [{"text": "Flood Watch"}], "wx": "Rain", "temp": {"text": "41"}, "load": "0.1", "disk": "40%", "uptime": "3d"},
+        "conns": [{"node": "1990", "ip": "203.0.113.9"}],
+    }
+
+    async def get_application(self):
+        settings = SimpleNamespace(public="read", monitored_ids=lambda: ["1998"], commands=[], has_roles=lambda: False)
+        self.hub = Hub()
+        engine = SimpleNamespace(settings=settings, auth=SimpleNamespace(user_for_token=lambda token: None), hub=self.hub)
+        app = web.Application(middlewares=[headers, guard])
+        app["engine"] = engine
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def snapshot_on(self, ws):
+        while True:
+            message = await ws.receive_json(timeout=5)
+            if message["type"] == "snapshot":
+                return message["data"]
+
+    async def test_snapshots_carry_no_vars_live_or_replayed(self):
+        snapshot = {**self.SNAPSHOT, "conns": [dict(c) for c in self.SNAPSHOT["conns"]]}
+        await self.hub.publish_node(snapshot)
+        async with self.client.ws_connect("/ws") as ws:
+            await ws.send_json({"action": "subscribe", "nodes": ["1998"]})
+            replayed = await self.snapshot_on(ws)
+            await self.hub.publish_node(snapshot)
+            live = await self.snapshot_on(ws)
+        for data in (replayed, live):
+            self.assertNotIn("vars", data)
+            self.assertEqual(data["status"], {"alert": [{"text": "Flood Watch"}], "wx": "Rain"})
+        # The server's own copy still has them for its other readers.
+        self.assertEqual(snapshot["vars"]["ALERT"], "Flood Watch")
+        self.assertEqual(snapshot["status"]["disk"], "40%")

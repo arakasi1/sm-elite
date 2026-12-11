@@ -176,3 +176,7 @@ A repeater's local RF key-ups come from app_rpt's AMI key events instead of poll
 `commands.ini` templates (the **More commands** menu and the Schedule Command action) are sent only to operator accounts and admins. `GET /api/commands` answers 401 to everyone else, and the page's bootstrap carries an empty list for someone who isn't logged in and for viewers. Before, with `public = read`, anyone could read every raw template. The control bar shows only for operator accounts and admins, so what they see is unchanged.
 
 This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting.
+
+## Host vars off the live connection (general fix)
+
+This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting. A node's live connection no longer carries its host `vars` (`cpu_temp`, `cpu_up`, `cpu_load`, `ALERT`, `WX`, `DISK`). The page never read them, but with `public = read` anyone could. The `status` block is cut to `alert` and `wx`, the only parts the page shows; its temperature, load, disk and uptime stay on the server. The machine stats in the header pill come from the host health check and are unchanged.

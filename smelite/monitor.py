@@ -125,6 +125,8 @@ class Hub:
     async def publish_node(self, snapshot: dict) -> None:
         # Fork fix (connection history): link IP addresses never go out on the socket, on any site.
         snapshot = _without_addresses(snapshot)
+        # Fork fix (host vars): host vars stay off the socket (and the replay copy).
+        snapshot = _without_host_vars(snapshot)
         self.snapshots[snapshot["node"]] = snapshot
         await self.publish({"type": "snapshot", "data": snapshot}, only=snapshot["node"])
 
@@ -203,6 +205,17 @@ def _without_addresses(snapshot: dict) -> dict:
     if not conns:
         return snapshot
     return {**snapshot, "conns": [{key: value for key, value in conn.items() if key != "ip"} for conn in conns]}
+
+
+def _without_host_vars(snapshot: dict) -> dict:
+    """A copy of a snapshot without the host's vars, and with ``status`` cut to the alert and weather the page shows.
+
+    Fork fix (host vars): the rest (temperature, load, disk, uptime) stays on the server.
+    """
+    trimmed = {key: value for key, value in snapshot.items() if key != "vars"}
+    if "status" in trimmed:
+        trimmed["status"] = {key: value for key, value in trimmed["status"].items() if key in ("alert", "wx")}
+    return trimmed
 
 
 def _heard_for(nodes: set[str], done: list[dict], live: list[dict]) -> dict:
