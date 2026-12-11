@@ -1,3 +1,19 @@
+sm-elite (0.2.24+fork10) unstable; urgency=medium
+
+  * New: on sites with node roles, each repeater tile and card can show a
+    small health dot for the repeater's own machine: green, amber or red at
+    the header pill's limits for CPU temperature, load per CPU and disk
+    use. Hover over the dot, or tap it, for the figures and uptime. The
+    figures come from the node's cpu_temp, cpu_load, cpu_up, DISK and
+    cpu_cores variables, as set by a node status updater or by
+    allstar-ami-gate's optional node stats. A repeater that publishes no
+    temperature, load or disk figure shows no dot.
+  * The dots follow the same rule as the header pill's figures: with
+    public = limited, visitors who aren't logged in see none. Sites
+    without node roles see no change.
+
+ -- Cody Anderson <cody@arakasi.net>  Fri, 11 Dec 2026 16:57:23 -0700
+
 sm-elite (0.2.24+fork9) unstable; urgency=medium
 
   * Fix: limits on failed attempts now count an IPv6 client by its /64
