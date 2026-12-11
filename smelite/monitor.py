@@ -79,15 +79,23 @@ class Hub:
         self.network: dict | None = None
         self.network_view: dict | None = None
         self.today: dict | None = None
+        # Fork feature (public limited): sockets that get no favorites activity, live or replayed.
+        self.without_activities: set[Any] = set()
 
     def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
         if transport is not None:
             self.transports[ws] = transport
 
+    def hide_activities(self, ws: Any) -> None:
+        """Fork feature (public limited): no favorites activity for this socket, live or replayed."""
+        if ws in self.clients:
+            self.without_activities.add(ws)
+
     def remove(self, ws: Any) -> None:
         self.clients.pop(ws, None)
         self.transports.pop(ws, None)
+        self.without_activities.discard(ws)
 
     def subscribe(self, ws: Any, nodes: set[str]) -> None:
         if ws in self.clients:
@@ -113,8 +121,9 @@ class Hub:
         except (ConnectionError, RuntimeError, OSError):
             return False
 
-    async def publish(self, payload: dict, only: str | None = None) -> None:
-        targets = [ws for ws, nodes in list(self.clients.items()) if only is None or only in nodes]
+    async def publish(self, payload: dict, only: str | None = None, skip: set[Any] | frozenset[Any] = frozenset()) -> None:
+        # Fork feature (public limited): ``skip`` keeps favorites activity off some sockets.
+        targets = [ws for ws, nodes in list(self.clients.items()) if (only is None or only in nodes) and ws not in skip]
         if not targets:
             return
         sent = await asyncio.gather(*(self._send(ws, payload) for ws in targets))
@@ -136,7 +145,7 @@ class Hub:
 
     async def publish_stats(self, payload: dict) -> None:
         self.activities[payload["node"]] = payload
-        await self.publish({"type": "stats", "data": payload})
+        await self.publish({"type": "stats", "data": payload}, skip=self.without_activities)
 
     async def publish_heard(self, done: list[dict], live: list[dict]) -> None:
         """Send finished and live transmissions to each page watching a node that heard them."""
@@ -188,8 +197,9 @@ class Hub:
             for (owner, voter), payload in list(self.voters.items()):
                 if owner == node:
                     messages.append({"type": "voter", "node": voter, "data": payload})
-        for payload in list(self.activities.values()):
-            messages.append({"type": "stats", "data": payload})
+        if ws not in self.without_activities:  # Fork feature (public limited)
+            for payload in list(self.activities.values()):
+                messages.append({"type": "stats", "data": payload})
         for message in messages:
             if not await self._send(ws, message):
                 self.remove(ws)

@@ -3349,7 +3349,8 @@ async function boot() {
   if (state.boot.needs_setup) $("setup-dialog").showModal();
   // A logged-out page on a login-only site would only be refused; login reloads the page.
   if (state.boot.public !== "none" || state.boot.user) connectSocket();
-  if (state.favFile) await loadFavorites(state.favFile);
+  // Fork feature (public limited): someone who isn't logged in has no favorites to load or watch.
+  if (state.favFile && (state.boot.public !== "limited" || state.boot.user)) await loadFavorites(state.favFile);
   await loadHeard();
   refreshHealth();
   setInterval(refreshHealth, 15000);

@@ -253,6 +253,9 @@ async def guard(request: web.Request, handler):
         open_paths = {"/api/bootstrap", "/api/health", "/api/login", "/api/setup"}
         if request.path not in open_paths and request["user"] is None:
             return web.json_response({"error": "login required"}, status=401)
+    # Fork feature (public limited): connection history and favorites need a login with limited.
+    if limited_view.needs_login(request):
+        return web.json_response({"error": "login required"}, status=401)
     # Fork feature (action log): errors become responses here so a refused or failed write can be logged.
     try:
         response = await handler(request)
@@ -1898,6 +1901,10 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     socket = web.WebSocketResponse(heartbeat=20)
     await socket.prepare(request)
     engine.hub.add(socket, request.transport)
+    # Fork feature (public limited): no favorites activity for someone not logged in with limited.
+    # Decided once here; logging in reloads the page, which opens a new socket.
+    if limited_view.applies(request):
+        engine.hub.hide_activities(socket)
     try:
         async for message in socket:
             if message.type != WSMsgType.TEXT:

@@ -183,10 +183,11 @@ This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork
 
 ## Public = limited
 
-A third `[server] public` value for a dashboard open to the internet. With `public = limited`, someone who isn't logged in sees the live network and its activity (node cards, links, who's keyed, the network strip, Last heard, today's counters and the Stats page), and the server leaves out what is about running the site:
+A third `[server] public` value for a dashboard open to the internet. With `public = limited`, someone who isn't logged in sees the live network and its activity (node cards, links, who's keyed, the network strip, Last heard, today's counters and the Stats page), and the server leaves out what is about running the site and its records:
 
 - **Startup data** without each node's operator tag, the root-helper flag, the setup state and the setup-code path.
 - **The health check** with its "ok" answer and no host facts, so the page shows no health pill.
+- **Connection history and favorites** refused with "login required" (the history list and its CSV, the favorites files and the favorites "watch" call). The startup data reports connection history as off and lists no favorites files, so the page shows no **Connections** button, and the live connection sends no favorites activity, on connect or later.
 
 Logged-in viewers, operator accounts and admins get exactly what they get with `read`. See [Who sees what](users.md#who-sees-what).
 

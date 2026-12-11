@@ -42,4 +42,4 @@ Sessions by class and the busiest outside talkers come from [connection history]
 - `current` and `previous`: the same shape as [`/api/totals`](last-heard.md#api) (`from`, `to`, `by`, `periods`, `total`). `current.to` is today while the period is running.
 - `talkers`: `{"enabled": false}` with connection history off, else `{"enabled": true, "keep_days", "nodes": {node: [{"remote", "desc", "class", "sessions", "keyups", "talk_seconds"}]}}`.
 
-With the page off (or Last heard off), the reply is `{"enabled": false}`. Like the other read-only APIs it is public unless `public = none`.
+With the page off (or Last heard off), the reply is `{"enabled": false}`. It is open to someone who isn't logged in unless `public = none` (`limited` keeps it open).

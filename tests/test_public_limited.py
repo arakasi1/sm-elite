@@ -1,5 +1,6 @@
 """public = limited (fork feature): what someone who isn't logged in receives, through the HTTP app."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,8 @@ from smelite.config import NodeConfig, load_settings
 from smelite.limited_view import SOCKETS_PER_ADDRESS
 from smelite.monitor import Engine
 from smelite.server import bootstrap, forwarded, guard, headers, health, heard, websocket
+from smelite.server import favorites_get, favorites_watch, sessions_csv, sessions_list
+from smelite.sessions import SessionStore
 
 HUB_DEMO = Path(__file__).resolve().parent.parent / "config" / "hub-demo" / "smelite.ini"
 STOCK = Path(__file__).resolve().parent.parent / "config" / "smelite.ini"
@@ -128,6 +131,172 @@ class LimitedAppTests(SiteApp, AioHTTPTestCase):
         self.assertEqual(status, 200)
         status, _ = await self.ask("/api/heard", "none")
         self.assertEqual(status, 401)
+
+
+class HistoryApp(SiteApp):
+    """The hub demo with connection history on and its favorites file, plus the live connection."""
+
+    NODE = "1990"
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = self.settings()
+        settings.demo = False
+        settings.data_dir = data
+        settings.sessions_enabled = True
+        self.auth = AuthStore(data / "smelite.db")
+        self.store = SessionStore(data / "sessions.db")
+        self.engine = Engine(
+            settings, auth=self.auth, directory=NodeDirectory(data / "astdb.txt", data / "private.txt", "", 15), sessions=self.store,
+        )
+        app = web.Application(middlewares=[forwarded, headers, guard])
+        app["engine"] = self.engine
+        app.router.add_get("/api/bootstrap", bootstrap)
+        app.router.add_get("/api/sessions", sessions_list)
+        app.router.add_get("/api/sessions.csv", sessions_csv)
+        app.router.add_get("/api/favorites", favorites_get)
+        app.router.add_post("/api/favorites/watch", favorites_watch)
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.store.close()
+
+    async def call(self, method, path, body, public, token=None):
+        """Status and body text, so the CSV compares like the JSON answers."""
+        self.engine.settings.public = public
+        response = await self.client.request(method, path, json=body, headers={"Cookie": f"smelite={token}"} if token else {})
+        return response.status, await response.text()
+
+    async def open(self, public, token=None):
+        """A subscribed socket and every message of its replay. The replay is sent before the pong."""
+        self.engine.settings.public = public
+        socket = await self.client.ws_connect("/ws", headers={"Cookie": f"smelite={token}"} if token else {})
+        await socket.send_json({"action": "subscribe", "nodes": [self.NODE]})
+        await socket.send_json({"action": "ping"})
+        return socket, await self.read_until(socket, {"type": "pong"})
+
+    async def read_until(self, socket, last):
+        types = []
+        while True:
+            message = await socket.receive_json(timeout=5)
+            types.append(message["type"])
+            if message == last:
+                return types
+
+
+class HistoryAndFavoritesTests(HistoryApp, AioHTTPTestCase):
+    """What limited keeps from someone not logged in over HTTP: connection history and favorites."""
+
+    LOGIN_ONLY = (
+        ("GET", "/api/sessions", None),
+        ("GET", "/api/sessions.csv", None),
+        ("GET", "/api/favorites", None),
+        ("POST", "/api/favorites/watch", {"file": "favorites.ini"}),
+    )
+
+    async def test_not_logged_in_is_refused_history_and_favorites_with_limited(self):
+        for method, path, body in self.LOGIN_ONLY:
+            status, _ = await self.call(method, path, body, "read")
+            self.assertEqual(status, 200, path)
+            status, text = await self.call(method, path, body, "limited")
+            self.assertEqual(status, 401, path)
+            self.assertEqual(json.loads(text), {"error": "login required"}, path)
+        # Writing favorites already needed an operator account; with limited the refusal comes first.
+        for method in ("POST", "DELETE"):
+            status, text = await self.call(method, "/api/favorites", {"node": "1990"}, "limited")
+            self.assertEqual((status, json.loads(text)), (401, {"error": "login required"}), method)
+
+    async def test_refusal_does_not_tell_whether_history_is_on_or_a_file_exists(self):
+        self.engine.sessions = None
+        for method, path, body in (("GET", "/api/sessions", None), ("GET", "/api/sessions.csv", None),
+                                   ("GET", "/api/favorites?file=missing.ini", None),
+                                   ("POST", "/api/favorites/watch", {"file": "missing.ini"})):
+            status, text = await self.call(method, path, body, "limited")
+            self.assertEqual((status, json.loads(text)), (401, {"error": "login required"}), path)
+
+    async def test_startup_data_has_history_off_and_no_favorites_files_with_limited(self):
+        _, read = await self.ask("/api/bootstrap", "read")
+        self.assertEqual((read["sessions"], read["favorites"]), (True, ["favorites.ini"]))
+        _, limited = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual((limited["sessions"], limited["favorites"]), (False, []))
+
+    async def test_logged_in_users_get_history_and_favorites_as_with_read(self):
+        for role in ("viewer", "operator"):
+            token = self.log_in(role)
+            for method, path, body in self.LOGIN_ONLY:
+                limited = await self.call(method, path, body, "limited", token)
+                read = await self.call(method, path, body, "read", token)
+                self.assertEqual(limited[0], 200, (role, path))
+                if path.endswith(".csv"):
+                    # The download's name carries the time; the rows are what matter.
+                    self.assertEqual(limited[1], read[1], (role, path))
+                else:
+                    self.assertEqual(json.loads(limited[1]), json.loads(read[1]), (role, path))
+            _, reply = await self.ask("/api/bootstrap", "limited", token)
+            self.assertEqual((reply["sessions"], reply["favorites"]), (True, ["favorites.ini"]), role)
+
+
+class LiveFavoritesActivityTests(HistoryApp, AioHTTPTestCase):
+    """Favorites activity (the socket's ``stats`` messages) on connect and later, for each kind of socket."""
+
+    async def live(self, sockets):
+        """The types each socket got from a favorites activity sample, up to a counters update everyone gets."""
+        await self.engine.hub.publish_stats({"node": "1991", "busy_pct": 12, "links": 3})
+        today = {"type": "today", "data": {"day": "sample"}}
+        await self.engine.hub.publish_today(today["data"])
+        return [await self.read_until(socket, today) for socket in sockets]
+
+    async def test_not_logged_in_gets_no_favorites_activity_with_limited_on_connect_or_later(self):
+        await self.engine.hub.publish_stats({"node": self.NODE, "busy_pct": 5, "links": 1})
+        anonymous, replayed = await self.open("limited")
+        viewer, viewer_replayed = await self.open("limited", self.log_in("viewer"))
+        self.assertNotIn("stats", replayed)
+        self.assertIn("stats", viewer_replayed)
+        live, viewer_live = await self.live([anonymous, viewer])
+        self.assertEqual(live, ["today"])
+        self.assertEqual(viewer_live, ["stats", "today"])
+        for socket in (anonymous, viewer):
+            await socket.close()
+
+    async def test_read_and_logged_in_sockets_get_favorites_activity_as_before(self):
+        await self.engine.hub.publish_stats({"node": self.NODE, "busy_pct": 5, "links": 1})
+        sockets = []
+        for public, token in (("read", None), ("read", self.log_in("viewer")), ("limited", self.log_in("operator"))):
+            socket, replayed = await self.open(public, token)
+            self.assertIn("stats", replayed, (public, token))
+            sockets.append(socket)
+        self.assertEqual(await self.live(sockets), [["stats", "today"]] * 3)
+        for socket in sockets:
+            await socket.close()
+
+
+class NoRolesHistoryTests(HistoryApp, AioHTTPTestCase):
+    """A site with no role keys: read still shares history and favorites; limited keeps them the same way."""
+
+    NODE = "1998"
+
+    def settings(self):
+        return NoRolesSiteTests.settings(self)
+
+    async def test_read_is_unchanged_and_limited_keeps_history_and_favorites(self):
+        await self.engine.hub.publish_stats({"node": "1998", "busy_pct": 5, "links": 1})
+        _, read = await self.ask("/api/bootstrap", "read")
+        self.assertEqual((read["sessions"], read["favorites"]), (True, ["favorites.ini"]))
+        _, limited = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual((limited["sessions"], limited["favorites"]), (False, []))
+        for method, path, body in HistoryAndFavoritesTests.LOGIN_ONLY:
+            self.assertEqual((await self.call(method, path, body, "read"))[0], 200, path)
+            self.assertEqual((await self.call(method, path, body, "limited"))[0], 401, path)
+        sockets = []
+        for public, expected in (("read", True), ("limited", False)):
+            socket, replayed = await self.open(public)
+            self.assertEqual("stats" in replayed, expected, public)
+            sockets.append(socket)
+        for socket in sockets:
+            await socket.close()
 
 
 class NoRolesSiteTests(SiteApp, AioHTTPTestCase):
