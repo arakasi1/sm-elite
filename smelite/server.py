@@ -460,7 +460,8 @@ async def bootstrap(request: web.Request) -> web.Response:
             for group in settings.groups
         ],
         "favorites": files,
-        "commands": [{"label": item.label, "command": item.command} for item in settings.commands],
+        # Fork fix (command templates): raw templates go to operator accounts and admins only.
+        "commands": _command_items(settings) if _require(request, "operator") else [],
         "site_theme": _site_theme(engine),
         "disconnect_first_default": _disconnect_first_default(engine),
     })
@@ -1730,11 +1731,16 @@ async def schedule_run(request: web.Request) -> web.Response:
     return web.json_response({"result": result, "job": engine.schedule.get(job.id).as_dict()})
 
 
+def _command_items(settings) -> list[dict]:
+    return [{"label": item.label, "command": item.command} for item in settings.commands]
+
+
 async def commands_list(request: web.Request) -> web.Response:
+    # Fork fix (command templates): not for someone who isn't logged in, or a viewer.
+    if _require(request, "operator") is None:
+        return web.json_response({"error": "operator required"}, status=401)
     engine: Engine = request.app["engine"]
-    return web.json_response({
-        "commands": [{"label": item.label, "command": item.command} for item in engine.settings.commands],
-    })
+    return web.json_response({"commands": _command_items(engine.settings)})
 
 
 async def command(request: web.Request) -> web.Response:

@@ -169,3 +169,9 @@ A repeater's local RF key-ups come from app_rpt's AMI key events instead of poll
 - **AMI sessions:** the event session is one more login per host, beside the poll's and air time's. It logs in only after a poll of that host has answered, after a drop too, so the poll always holds the first login. An Asterisk whose `manager.conf` sets `allowmultiplelogin = no` in `[general]` then refuses the event session, and its repeaters stay on polls.
 - **Settings:** `key_events = no` on a repeater in `nodes.ini` (in its stanza, or its own section under `multinodes`). See [Configuration](configuration.md#node-roles-labels-and-operators) and [Last heard: polling](last-heard.md#polling).
 - **Hub demo:** its repeaters send key events from the traffic script, including a 50 ms tap on Ridge Hill each minute that app_rpt's filter would keep off the air, so Last heard shows a kerchunk only key events see.
+
+## Command templates only for operator accounts (general fix)
+
+`commands.ini` templates (the **More commands** menu and the Schedule Command action) are sent only to operator accounts and admins. `GET /api/commands` answers 401 to everyone else, and the page's bootstrap carries an empty list for someone who isn't logged in and for viewers. Before, with `public = read`, anyone could read every raw template. The control bar shows only for operator accounts and admins, so what they see is unchanged.
+
+This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting.
