@@ -1,3 +1,16 @@
+sm-elite (0.2.24+fork9) unstable; urgency=medium
+
+  * Fix: limits on failed attempts now count an IPv6 client by its /64
+    network instead of its exact address, since a client given a /64 can
+    pick a new address for each guess. This covers logins, setup-code
+    guesses, password changes and the password check before admin tools,
+    on every site. IPv4 clients still count per address, and the action
+    log still records each client's full address.
+  * Fix: with public = limited, the cap of 10 live connections for someone
+    who isn't logged in also counts an IPv6 client by its /64.
+
+ -- Cody Anderson <cody@arakasi.net>  Fri, 11 Dec 2026 14:24:15 -0700
+
 sm-elite (0.2.24+fork8) unstable; urgency=medium
 
   * Fix: the RX level meter no longer flashes a peak near 0 dBFS when a
