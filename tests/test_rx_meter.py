@@ -16,7 +16,7 @@ from smelite import demo_network
 from smelite.ami import AmiError
 from smelite.config import RX_METER_DRIVERS, Settings, load_settings
 from smelite.monitor import Engine, Hub
-from smelite.rxmeter import COMMANDS, INTERVAL, REFUSED_RETRY, SETTLE, STALE, RxLevel, RxMeter, parse_rx_stats
+from smelite.rxmeter import COMMANDS, HOLD, INTERVAL, REFUSED_RETRY, SETTLE, STALE, RxLevel, RxMeter, parse_rx_stats
 
 # The line as chan_usbradio prints it (res_usbradio.c ast_radio_print_audio_stats), and as the gate passes it on.
 TICKET_LINE = "RxAudioStats: Pk  -2.1  Avg Pwr -32  Min -60  Max -12  dBFS  ClipCnt 0"
@@ -170,6 +170,28 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(self.asked), 3)
         self.assertTrue(published_at)
         self.assertGreaterEqual(min(published_at), SETTLE)
+
+    async def test_readings_from_the_last_moment_before_rx_drops_are_not_shown(self):
+        # Between the carrier dropping and a poll seeing RX off, the window fills with squelch noise.
+        taken = {}
+
+        async def ask(node, login, command):
+            number = len(taken) + 1
+            taken[-float(number)] = self.clock.now
+            return f"RxAudioStats: Pk -5.0  Avg Pwr -{number}  Min -30  Max -10  dBFS  ClipCnt 0"
+        self.meter._ask = ask
+        for _ in range(12):  # Polls keep seeing RX for about 2.4 s.
+            self.keyed()
+            await self.settle(2)
+            self.clock.now += 0.2
+        dropped = self.clock.now
+        self.keyed(on=False)
+        await self.settle()
+        shown = [level["avg"] for _node, level in self.published if level]
+        self.assertTrue(shown)
+        self.assertTrue(all(dropped - taken[avg] >= HOLD for avg in shown), (dropped, shown, taken))
+        self.assertTrue([avg for avg, when in taken.items() if dropped - when < HOLD and avg not in shown])
+        self.assertEqual(self.published[-1], ("1990", None))
 
     async def test_a_key_up_shorter_than_a_second_shows_nothing(self):
         self.keyed()

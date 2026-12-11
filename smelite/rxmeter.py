@@ -30,6 +30,7 @@ import asyncio
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 
@@ -48,6 +49,10 @@ TIMEOUT = 1.0
 # Readings from a key-up's first second aren't shown: the driver's window still holds the squelch noise
 # from before the carrier came up, which reads hot with a peak near 0 dBFS (seen live on a usbradio repeater).
 SETTLE = 1.0
+# Each reading waits this long before it is shown, and the ones still waiting when RX drops are thrown
+# away: between the carrier dropping and a poll seeing RX off (a 0.4 s poll plus its reply), the window
+# fills with squelch noise again, which flashed the peak near 0 dBFS at every unkey.
+HOLD = 0.5
 # With no poll reporting RX keyed for this long, the meter stops by itself.
 STALE = 3.0
 # How long a node that answered without the line, or didn't answer, is left alone.
@@ -152,6 +157,8 @@ class RxMeter:
         shown = False
         cancelled = False
         began = self.clock()
+        # Readings past SETTLE, with when each was taken, waiting out HOLD.
+        waiting: deque[tuple[float, dict[str, Any]]] = deque()
         try:
             while self._wanted(node):
                 started = self.clock()
@@ -171,8 +178,11 @@ class RxMeter:
                 if node in self._refused:
                     self._refused.discard(node)
                     log.info("RX meter: %s answers %r again", node, command)
-                if self.clock() - began >= SETTLE:
-                    await self.publish(node, level.payload())
+                taken = self.clock()
+                if taken - began >= SETTLE:
+                    waiting.append((taken, level.payload()))
+                while waiting and self.clock() - waiting[0][0] >= HOLD:
+                    await self.publish(node, waiting.popleft()[1])
                     shown = True
                 await self.sleep(max(0.0, INTERVAL - (self.clock() - started)))
         except asyncio.CancelledError:
