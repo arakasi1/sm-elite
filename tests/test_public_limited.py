@@ -292,6 +292,50 @@ class LiveRxLevelTests(HistoryApp, AioHTTPTestCase):
             await socket.close()
 
 
+class LiveRepeaterHealthTests(HistoryApp, AioHTTPTestCase):
+    """Repeaters' health dots (arakasi1/sm-elite#49) follow the header pill: only pages that may see host figures."""
+
+    HEALTH = {"temp_c": 67.2, "load": [0.88, 0.71, 0.66], "cores": 4, "disk_pct": 61, "uptime": "6 days",
+              "levels": {"temp": "warn", "load": "ok", "disk": "ok", "level": "warn"}}
+
+    async def live(self, sockets):
+        """The types each socket got from a health dot change, up to a counters update everyone gets."""
+        await self.engine.hub.publish_repeater_health(self.NODE, {**self.HEALTH, "disk_pct": 62})
+        today = {"type": "today", "data": {"day": "sample"}}
+        await self.engine.hub.publish_today(today["data"])
+        return [await self.read_until(socket, today) for socket in sockets]
+
+    async def test_not_logged_in_gets_no_dot_with_limited_on_connect_or_later(self):
+        await self.engine.hub.publish_repeater_health(self.NODE, self.HEALTH)
+        anonymous, replayed = await self.open("limited")
+        self.assertNotIn("repeater_health", replayed)
+        self.assertEqual(await self.live([anonymous]), [["today"]])
+        await anonymous.close()
+        _, startup = await self.ask("/api/bootstrap", "limited")
+        self.assertNotIn("67.2", json.dumps(startup))
+
+    async def test_read_and_logged_in_sockets_get_the_dot(self):
+        await self.engine.hub.publish_repeater_health(self.NODE, self.HEALTH)
+        sockets = []
+        for public, token in (("read", None), ("limited", self.log_in("viewer")), ("read", self.log_in("operator"))):
+            socket, replayed = await self.open(public, token)
+            self.assertIn("repeater_health", replayed, (public, token))
+            sockets.append(socket)
+        self.assertEqual(await self.live(sockets), [["repeater_health", "today"]] * 3)
+        for socket in sockets:
+            await socket.close()
+
+    async def test_the_dot_carries_the_summary_only(self):
+        await self.engine.hub.publish_repeater_health(self.NODE, self.HEALTH)
+        self.engine.settings.public = "read"
+        socket = await self.client.ws_connect("/ws")
+        await socket.send_json({"action": "subscribe", "nodes": [self.NODE]})
+        while (message := await socket.receive_json(timeout=5))["type"] != "repeater_health":
+            pass
+        self.assertEqual(message, {"type": "repeater_health", "node": self.NODE, "data": self.HEALTH})
+        await socket.close()
+
+
 class NoRolesHistoryTests(HistoryApp, AioHTTPTestCase):
     """A site with no role keys: read still shares history and favorites; limited keeps them the same way."""
 

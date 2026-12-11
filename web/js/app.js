@@ -549,6 +549,7 @@ function cardFor(id) {
     const hubs = document.createElement("span");
     hubs.className = "hubs";
     card.querySelector("header .name").after(hubs);
+    card.querySelector("header .name").after(healthDot(id)); // Fork feature (repeater health): js/network.js
   }
   const later = [...$("nodes").querySelectorAll(".card")].find((other) => compareNodes(id, other.dataset.node) < 0);
   $("nodes").insertBefore(card, later || null);
@@ -1525,6 +1526,7 @@ function wireDisplay() {
   $("display-temp-unit").addEventListener("change", (event) => {
     display.tempUnit = event.target.value === "C" ? "C" : "F";
     saveDisplay();
+    repaintHealthDots(); // Fork feature (repeater health): js/network.js
   });
   // Fork feature (last heard by origin): hide kerchunks.
   $("display-hide-kerchunks").addEventListener("change", (event) => {
@@ -1574,6 +1576,7 @@ function connectSocket() {
   socket.addEventListener("open", () => {
     opened = true;
     state.socketRetry = 0;
+    resetRepeaterHealth(); // Fork feature (repeater health): the replay brings back the dots still set
     subscribe();
     // Key-ups may have ended while the socket was down; replay only carries live ones.
     if (state.socketOpened) loadHeard();
@@ -1601,6 +1604,8 @@ function connectSocket() {
       onToday(message.data);
     } else if (message.type === "rx_level") { // Fork feature (RX level meter): js/network.js
       onRxLevel(message.node, message.data);
+    } else if (message.type === "repeater_health") { // Fork feature (repeater health): js/network.js
+      onRepeaterHealth(message.node, message.data);
     }
   });
   socket.addEventListener("close", async () => {

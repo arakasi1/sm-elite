@@ -8,7 +8,9 @@ records (connection history, favorites and their activity). Roles decide what
 logged-in people get, the same under every value.
 
 The RX level meter's ``rx_level`` messages are live activity, like the RX lamp,
-so ``limited`` sends them to everyone (arakasi1/sm-elite#36).
+so ``limited`` sends them to everyone (arakasi1/sm-elite#36). Repeaters' health
+dots are host facts: the socket sends them only where ``may_see_host`` allows,
+like the header pill (arakasi1/sm-elite#49).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what

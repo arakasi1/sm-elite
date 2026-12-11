@@ -106,6 +106,35 @@
   .rx-fill, .rx-peak { transition: none; }
 }
 
+/* Health dot (arakasi1/sm-elite#49): a repeater's own machine stats, on the header pill's limits (js/network.js).
+   The summary is the dot with room around it to tap; its panel reuses the pill's .health-detail. */
+.tile header { display: flex; align-items: flex-start; gap: 0.4rem; }
+.tile header h3 { flex: 1; min-width: 0; }
+.menu.health-dot-menu > summary.health-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem;
+  margin: -0.3rem;
+  background: transparent;
+  border-radius: 50%;
+  line-height: 0;
+}
+.menu.health-dot-menu > summary.health-dot::after {
+  content: "";
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  opacity: 1;
+  background: var(--dot);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 30%, transparent);
+}
+.health-dot.ok { --dot: var(--linked); }
+.health-dot.warn { --dot: #f0b429; }
+.health-dot.crit { --dot: var(--danger); }
+.health-dot-menu .health-detail { min-width: 18rem; }
+.card header .health-dot-menu { align-self: center; margin-inline: 0.15rem; }
+
 .hub-card header { flex-wrap: wrap; }
 .hub-card h2 { margin: 0; margin-right: auto; }
 .hub-meta { font-size: 0.8rem; }
@@ -163,6 +192,7 @@
     font-size: 0.95rem;
   }
   .tile-actions button.verb { padding-inline: 0.4rem; }
+  .menu.health-dot-menu > summary.health-dot { padding: calc((44px - 0.65rem) / 2); margin: calc((0.65rem - 44px) / 2); }
   .hub-actions button.verb { min-width: 44px; padding-inline: 0.9rem; }
   /* The hub card's More menu (Announce, Schedule) from advanced.css. */
   .hub-actions .hub-menu > summary { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 0.9rem; font-size: 0.95rem; }

@@ -7,7 +7,8 @@
 // Loaded before app.js, and uses app.js globals (state, $, nodeAttr, networkNode,
 // nodeLabel, labelled, hubsText, compareNodes, clock, lengthLabel, ...) only when
 // called. Tiles, hub cards and rows are built once and patched in place; the
-// actions slots are left for a later feature.
+// actions slots are left for a later feature. Repeaters' tiles and cards carry
+// a health dot (healthDot) when the server sends their machine stats.
 
 const networkLive = { view: null, today: null };
 
@@ -92,6 +93,7 @@ function tileFor(id) {
     <p class="tile-counts" hidden></p>
     <div class="tile-actions"></div>`;
   tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
+  tile.querySelector("header").append(healthDot(id));
   fillTileVerbs(tile, id); // Fork feature (manager verbs): js/verbs.js
   insertInOrder($("strip"), tile, id, "repeater");
   paintTileCounts(tile);
@@ -185,6 +187,88 @@ function clearRxLevel(tile, id) {
   rxHeld.delete(String(id));
   const meter = tile.querySelector(".rx-meter");
   if (meter) meter.hidden = true;
+}
+
+// ---- Health dot (arakasi1/sm-elite#49) ----
+
+// The websocket's repeater_health message: a repeater's own machine stats with the header pill's levels, or null
+// when it publishes none. The server sends it only to pages that may see the pill's figures, so a page without
+// them never draws a dot. Hover the dot for the figures; click or tap it to open them.
+const repeaterHealth = new Map();
+const HEALTH_DOT_WORDS = { ok: "normal", warn: "high", crit: "very high" };
+
+function onRepeaterHealth(id, health) {
+  if (health) repeaterHealth.set(String(id), health);
+  else repeaterHealth.delete(String(id));
+  for (const menu of document.querySelectorAll(`.health-dot-menu[data-node="${nodeAttr(id)}"]`)) paintHealthDot(menu);
+}
+
+// A new socket replays only the dots that are set, so one cleared while it was down must go first.
+function resetRepeaterHealth() {
+  repeaterHealth.clear();
+  repaintHealthDots();
+}
+
+// Every dot again, as after the Display setting for °F or °C changes.
+function repaintHealthDots() {
+  for (const menu of document.querySelectorAll(".health-dot-menu")) paintHealthDot(menu);
+}
+
+function healthDot(id) {
+  const menu = document.createElement("details");
+  menu.className = "menu health-dot-menu";
+  menu.dataset.node = id;
+  menu.innerHTML = `<summary class="health-dot"></summary><div class="menu-panel health-detail"></div>`;
+  menu.addEventListener("toggle", () => {
+    if (!menu.open) return;
+    // The panel hangs left from the dot; near the left edge (a phone's first column) slide it back on screen.
+    const panel = menu.querySelector(".menu-panel");
+    panel.style.right = "";
+    const left = panel.getBoundingClientRect().left;
+    if (left < 8) panel.style.right = `${left - 8}px`;
+  });
+  paintHealthDot(menu);
+  return menu;
+}
+
+function healthDotRows(health) {
+  const levels = health.levels || {};
+  const rows = [];
+  const add = (label, value, level) => rows.push({ label, value, level: level || "ok" });
+  if (health.temp_c !== undefined) add("CPU temperature", healthTempLabel(health.temp_c), levels.temp);
+  if (health.load) add("Load", `${health.load.join(" · ")} (${plural(health.cores || 1, "core")})`, levels.load);
+  if (health.disk_pct !== undefined) add("Disk", `${health.disk_pct}% used`, levels.disk);
+  if (health.uptime) add("Uptime", health.uptime);
+  return rows;
+}
+
+function paintHealthDot(menu) {
+  const health = repeaterHealth.get(menu.dataset.node);
+  menu.hidden = !health;
+  if (!health) {
+    menu.open = false;
+    return;
+  }
+  const level = health.levels?.level || "ok";
+  const rows = healthDotRows(health);
+  const dot = menu.querySelector(".health-dot");
+  dot.className = `health-dot ${level}`;
+  dot.setAttribute("aria-label", `Machine health ${HEALTH_DOT_WORDS[level] || "normal"}`);
+  dot.title = ["Machine stats this node publishes",
+    ...rows.map((row) => `${row.label}: ${row.value}${HEALTH_WORDS[row.level] ? ` (${HEALTH_WORDS[row.level]})` : ""}`)].join("\n");
+  const list = document.createElement("dl");
+  for (const row of rows) {
+    const term = document.createElement("dt");
+    term.textContent = row.label;
+    const value = document.createElement("dd");
+    value.className = row.level;
+    value.textContent = HEALTH_WORDS[row.level] ? `${row.value} · ${HEALTH_WORDS[row.level]}` : row.value;
+    list.append(term, value);
+  }
+  const note = document.createElement("p");
+  note.className = "muted small";
+  note.textContent = "Machine stats this node publishes";
+  menu.querySelector(".menu-panel").replaceChildren(list, note);
 }
 
 // ---- Hub cards ----

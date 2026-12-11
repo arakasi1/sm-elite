@@ -20,6 +20,7 @@ from typing import Any
 import aiohttp
 
 from . import access, demo
+from . import repeater_health  # Fork feature (repeater health)
 from .airtime import AirTimeReader  # Fork feature (air time)
 from .actions import DONE, FAILED, REFUSED, ActionLog
 from .commands import action_command, check_command, refuses_advanced
@@ -82,6 +83,9 @@ class Hub:
         self.today: dict | None = None
         # Fork feature (public limited): sockets that get no favorites activity, live or replayed.
         self.without_activities: set[Any] = set()
+        # Fork feature (repeater health): each repeater's dot, sent only to sockets that may see host figures.
+        self.repeater_health: dict[str, dict] = {}
+        self.host_viewers: set[Any] = set()
 
     def add(self, ws: Any, transport: Any = None) -> None:
         self.clients[ws] = set()
@@ -93,10 +97,16 @@ class Hub:
         if ws in self.clients:
             self.without_activities.add(ws)
 
+    def show_host(self, ws: Any) -> None:
+        """Fork feature (repeater health): this socket may get repeaters' health dots (``limited_view.may_see_host``)."""
+        if ws in self.clients:
+            self.host_viewers.add(ws)
+
     def remove(self, ws: Any) -> None:
         self.clients.pop(ws, None)
         self.transports.pop(ws, None)
         self.without_activities.discard(ws)
+        self.host_viewers.discard(ws)  # Fork feature (repeater health)
 
     def subscribe(self, ws: Any, nodes: set[str]) -> None:
         if ws in self.clients:
@@ -177,6 +187,18 @@ class Hub:
         """Fork feature (RX level meter): a repeater's RX level to the pages watching it; None clears it."""
         await self.publish({"type": "rx_level", "node": node, "data": level}, only=node)
 
+    async def publish_repeater_health(self, node: str, health: dict | None) -> None:
+        """Fork feature (repeater health): a repeater's dot to the pages watching it that may see host figures, on
+        change only; None clears it."""
+        if self.repeater_health.get(node) == health:
+            return
+        if health is None:
+            self.repeater_health.pop(node, None)
+        else:
+            self.repeater_health[node] = health
+        hidden = set(self.clients) - self.host_viewers
+        await self.publish({"type": "repeater_health", "node": node, "data": health}, only=node, skip=hidden)
+
     async def publish_today(self, payload: dict) -> None:
         """Fork feature (daily totals): today's counters for every node, on change only."""
         if payload == self.today:
@@ -202,6 +224,8 @@ class Hub:
             for (owner, voter), payload in list(self.voters.items()):
                 if owner == node:
                     messages.append({"type": "voter", "node": voter, "data": payload})
+            if node in self.repeater_health and ws in self.host_viewers:  # Fork feature (repeater health)
+                messages.append({"type": "repeater_health", "node": node, "data": self.repeater_health[node]})
         if ws not in self.without_activities:  # Fork feature (public limited)
             for payload in list(self.activities.values()):
                 messages.append({"type": "stats", "data": payload})
@@ -543,6 +567,8 @@ class Engine:
             cfg = self.settings.node_by_id(node_id)
             snapshot = await self._poll_node(node_id)
             await self.hub.publish_node(snapshot)
+            # Fork feature (repeater health): the dot, from the vars the socket never carries.
+            await self._publish_health(snapshot)
             # Fork feature (node roles): hub membership.
             if self.network.observe(snapshot, time.time()):
                 await self.hub.publish_network(self.network.payload())
@@ -637,6 +663,12 @@ class Engine:
             cfg = self.settings.node_by_id(node_id)
             login = cfg.ami() if cfg is not None else None
             self.air_time.ask(node_id, login, time.time(), self.settings.nodestat_seconds)
+
+    # Fork feature (repeater health): a repeater's health dot from its own published machine stats.
+    async def _publish_health(self, snapshot: dict) -> None:
+        node_id = str(snapshot.get("node"))
+        if node_id in self.network.repeaters:
+            await self.hub.publish_repeater_health(node_id, repeater_health.summary(snapshot.get("vars") or {}))
 
     # Fork feature (RX level meter): read a metered repeater's RX level while its RX is keyed and a page watches it.
     def _meter_rx(self, snapshot: dict, watched: set[str]) -> None:

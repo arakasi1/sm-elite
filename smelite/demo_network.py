@@ -70,11 +70,23 @@ IPS = {
 # Fork feature (connection history): the hub's allowlist, so the demo has Members.
 ALLOWLIST = {HUB: (OUTSIDE, APP)}
 
+# Fork feature (repeater health): the repeaters' figures in the node status updater's format, as build_snapshot keeps
+# them, so their health dots show green (Ridge Hill), amber (Mesa Peak, in °F) and red (Valley, no cpu_cores, so one
+# core). Canyon Point publishes none and gets no dot.
 VARS = {
     HUB: {"cpu_temp": "44.8", "cpu_load": "0.21", "DISK": "27%"},
-    RIDGE: {"cpu_temp": "52.3", "DISK": "33%"},
-    MESA: {"cpu_temp": "49.0", "DISK": "41%"},
-    CANYON: {"cpu_temp": "55.6", "DISK": "36%"},
+    RIDGE: {
+        "cpu_temp": "52 C", "cpu_load": "Load Average: 0.42, 0.37, 0.31", "cpu_up": "Up 3 weeks, 2 days, 5 hours",
+        "DISK": "Disk - 29G 33% used, 19G remains", "cpu_cores": "4",
+    },
+    MESA: {
+        "cpu_temp": "153 F", "cpu_load": "Load Average: 0.88, 0.71, 0.66", "cpu_up": "Up 6 days, 1 hour, 40 minutes",
+        "DISK": "Disk - 14G 61% used, 5.4G remains", "cpu_cores": "4",
+    },
+    PARTNER: {
+        "cpu_temp": "58 C", "cpu_load": "Load Average: 2.31, 2.05, 1.87", "cpu_up": "Up 41 minutes",
+        "DISK": "Disk - 7.1G 92% used, 0.6G remains",
+    },
 }
 
 TRAFFIC_CYCLE = 60.0

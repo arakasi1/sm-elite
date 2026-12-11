@@ -342,9 +342,10 @@ def build_snapshot(
 
     conns.sort(key=sort_key)
     variables = parsed["vars"]
+    # Fork feature (repeater health): cpu_cores sets the dot's load per core. vars stay on the server.
     interesting = {
         key: plain_text(variables[key])
-        for key in ("cpu_temp", "cpu_up", "cpu_load", "ALERT", "WX", "DISK")
+        for key in ("cpu_temp", "cpu_up", "cpu_load", "ALERT", "WX", "DISK", "cpu_cores")
         if variables.get(key)
     }
     return {

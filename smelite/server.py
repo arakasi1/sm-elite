@@ -1908,6 +1908,9 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     # Decided once here; logging in reloads the page, which opens a new socket.
     if limited_view.applies(request):
         engine.hub.hide_activities(socket)
+    # Fork feature (repeater health): repeaters' health dots follow the header pill's rule.
+    if limited_view.may_see_host(request):
+        engine.hub.show_host(socket)
     try:
         async for message in socket:
             if message.type != WSMsgType.TEXT:

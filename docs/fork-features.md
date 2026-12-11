@@ -201,7 +201,7 @@ This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork
 A third `[server] public` value for a dashboard open to the internet. With `public = limited`, someone who isn't logged in sees the live network and its activity (node cards, links, who's keyed, the network strip, Last heard, today's counters and the Stats page), and the server leaves out what is about running the site and its records:
 
 - **Startup data** without each node's operator tag, the root-helper flag, the setup state and the setup-code path.
-- **The health check** with its "ok" answer and no host facts, so the page shows no health pill.
+- **The health check** with its "ok" answer and no host facts, so the page shows no health pill. The live connection sends no [repeater health dots](#health-dot-on-repeater-tiles) either.
 - **Connection history and favorites** refused with "login required" (the history list and its CSV, the favorites files and the favorites "watch" call). The startup data reports connection history as off and lists no favorites files, so the page shows no **Connections** button, and the live connection sends no favorites activity, on connect or later.
 
 Logged-in viewers, operator accounts and admins get exactly what they get with `read`. See [Who sees what](users.md#who-sees-what).
@@ -215,3 +215,14 @@ Logged-in viewers, operator accounts and admins get exactly what they get with `
 The limit of 8 failed attempts in 5 minutes counts an IPv6 client by its /64 network instead of its exact address, since a client given a /64 can pick any address in it. It covers logins, first-run setup with a setup code, changing your own password, and the password re-check before admin tools. An IPv4 client still counts per address, and an IPv4-mapped IPv6 address counts as its IPv4 address. The action log keeps each client's full address. The /64 width is fixed.
 
 This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting.
+
+## Health dot on repeater tiles
+
+Each repeater's tile, and its full card when one shows, has a small dot for the health of the repeater's own machine: green, amber or red on the header pill's limits (65 °C and 75 °C; load of 1 and 2 per core; disk 80% and 90%), the worst figure deciding. Hover the dot for the figures (CPU temperature, the three load averages with the core count, disk use and uptime), or click or tap it to open them. The header pill still describes the dashboard's own machine.
+
+- **Where the figures come from:** the node's own `cpu_temp`, `cpu_load`, `cpu_up` and `DISK` app_rpt variables, in the node status updater's format (supermon-ng's, or [`allstar-ami-gate`](https://github.com/arakasi1/allstar-ami-gate)'s optional node stats), read from each poll's `RptStatus` reply. A temperature in °F is converted to °C for the limits. Load is per core from the node's `cpu_cores` variable; a node that doesn't publish it counts as one core. A figure that can't be read is left out, and a repeater with no temperature, load or disk figure gets no dot (uptime alone has nothing to colour it by).
+- **Who sees it:** the same people as the header pill (`may_see_host`): everyone logged in, and people who aren't logged in only with `public = read`. The server works out each dot and sends only that, on the live connection's `repeater_health` message, to pages allowed to see it. With `public = limited` or `none`, someone who isn't logged in gets no dot, and the figures reach neither their startup data nor their live connection. The variables themselves stay off the live connection for everyone, as before (see [Host vars off the live connection](#host-vars-off-the-live-connection-general-fix)).
+- **Turn it on:** give repeaters `role = repeater` in `nodes.ini` and have the nodes publish the variables. Nodes without `role = repeater` never get a dot, and a site with no roles sees no change, even when its nodes publish. There is no setting.
+- **Hub demo:** Ridge Hill is green, Mesa Peak amber (its temperature is published in °F), and Valley red (high load on one core, and a nearly full disk). Canyon Point publishes nothing and has no dot. The stock demo has no roles, so it shows none.
+
+See [Node status block](node-status.md) for the limits.

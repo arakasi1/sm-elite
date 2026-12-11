@@ -446,6 +446,7 @@ class WebHardeningTests(AioHTTPTestCase):
             auth=SimpleNamespace(user_for_token=lambda token: None),
             hub=SimpleNamespace(
                 add=lambda ws, transport=None: None,
+                show_host=lambda ws: None,
                 remove=lambda ws: None,
                 snapshots={},
                 subscribe=lambda ws, nodes: self.subscribed.append(nodes),
