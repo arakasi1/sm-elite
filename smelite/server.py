@@ -36,6 +36,7 @@ from .statspage import stats_on, stats_page
 from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
 from . import limited_view  # Fork feature (public limited)
+from .limit_key import limit_key  # Fork fix (per-network limits)
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
 
 log = logging.getLogger("smelite")
@@ -621,7 +622,8 @@ async def setup(request: web.Request) -> web.Response:
         return web.json_response({"error": "setup is already complete"}, status=409)
     body = await _json(request)
     if _setup_code_required(engine):
-        peer = request.remote or "local"
+        # Fork fix (per-network limits): attempts count per IPv6 /64 (arakasi1/sm-elite#64).
+        peer = limit_key(request.remote or "local")
         now = time.time()
         recent = _recent_failures(engine, peer, now)
         if len(recent) >= FAILURE_LIMIT:
@@ -644,7 +646,8 @@ async def setup(request: web.Request) -> web.Response:
 
 async def login(request: web.Request) -> web.Response:
     engine: Engine = request.app["engine"]
-    peer = request.remote or "local"
+    # Fork fix (per-network limits): attempts count per IPv6 /64; the action log keeps the full address.
+    peer = limit_key(request.remote or "local")
     now = time.time()
     if not _reserve_attempt(engine, peer, now):
         # Fork feature (action log): a lockout is logged with the address, once rather than per request.
@@ -836,7 +839,7 @@ async def account_password(request: web.Request) -> web.Response:
     user = request["user"]
     if user is None:
         return web.json_response({"error": "login required"}, status=401)
-    peer = request.remote or "local"
+    peer = limit_key(request.remote or "local")  # Fork fix (per-network limits)
     now = time.time()
     if not _reserve_attempt(engine, peer, now):
         return web.json_response({"error": "too many attempts; wait a few minutes"}, status=429)
@@ -1377,7 +1380,7 @@ def _admin(request: web.Request):
 
 async def _confirm_password(request: web.Request, user, body: dict) -> None:
     engine: Engine = request.app["engine"]
-    peer = request.remote or "local"
+    peer = limit_key(request.remote or "local")  # Fork fix (per-network limits)
     now = time.time()
     if not _reserve_attempt(engine, peer, now):
         raise web.HTTPTooManyRequests(

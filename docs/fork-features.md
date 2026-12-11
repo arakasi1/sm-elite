@@ -207,5 +207,10 @@ Logged-in viewers, operator accounts and admins get exactly what they get with `
 
 - **Turn it on:** `public = limited` in `[server]`. Create the admin account first: the page offers no first-run setup to someone who isn't logged in with `limited`.
 - **Settings:** `public` (`read`, the default; `limited`; `none`). An unknown value still means `read`, and sites with `read` or `none` see no change.
-- **Live connections:** someone who isn't logged in may hold 10 per client address. The address is the one after [trusted-proxy](configuration.md) handling, so behind a tunnel or reverse proxy it is the client's own, not the proxy's. The next connection is refused with HTTP 429 before the websocket opens, and nothing is logged as an error; closing a connection frees its slot. Logged-in users aren't capped, and `read` and `none` have no cap.
+- **Live connections:** someone who isn't logged in may hold 10 per client address. The address is the one after [trusted-proxy](configuration.md) handling, so behind a tunnel or reverse proxy it is the client's own, not the proxy's. An IPv6 client counts per /64 network, since it can pick any address in its /64; an IPv4 client counts per address. The next connection is refused with HTTP 429 before the websocket opens, and nothing is logged as an error; closing a connection frees its slot. Logged-in users aren't capped, and `read` and `none` have no cap.
 
+## Failed attempts counted per IPv6 /64 (general fix)
+
+The limit of 8 failed attempts in 5 minutes counts an IPv6 client by its /64 network instead of its exact address, since a client given a /64 can pick any address in it. It covers logins, first-run setup with a setup code, changing your own password, and the password re-check before admin tools. An IPv4 client still counts per address, and an IPv4-mapped IPv6 address counts as its IPv4 address. The action log keeps each client's full address. The /64 width is fixed.
+
+This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting.

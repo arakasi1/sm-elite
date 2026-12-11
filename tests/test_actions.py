@@ -15,7 +15,7 @@ from smelite.astdb import NodeDirectory
 from smelite.auth import AuthStore
 from smelite.config import NodeConfig, Settings
 from smelite.monitor import Engine
-from smelite.server import access_post, actions_csv, actions_list, command, guard, login
+from smelite.server import access_post, actions_csv, actions_list, command, forwarded, guard, login
 
 # actions.db as 0.2.24 and earlier created it, before results.
 OLD_SCHEMA = """
@@ -196,6 +196,41 @@ class LoginLogTests(AioHTTPTestCase):
             ("owner", "login failed", ""),
             ("no-such-user", "login failed", "unknown username"),
             ("owner", "log in", ""),
+        ])
+
+
+class IPv6LoginLogTests(AioHTTPTestCase):
+    """Logins limited per IPv6 /64 still log each client's full address (arakasi1/sm-elite#64)."""
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = Settings(demo=True, data_dir=data)
+        settings.nodes = [NodeConfig(node="1998", host="demo", port=0, user="demo", password="")]
+        auth = AuthStore(data / "smelite.db")
+        auth.create_user("op", "long-password", "operator")
+        self.log = ActionLog(data / "actions.db")
+        self.engine = Engine(settings, auth, NodeDirectory(data / "astdb.txt", data / "asdb.txt", "", 15), None, self.log, None)
+        app = web.Application(middlewares=[forwarded, guard])
+        app["engine"] = self.engine
+        app.router.add_post("/api/login", login)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        await self.engine.close()
+        self.engine.auth.close()
+        self.tmp.cleanup()
+
+    async def test_failures_and_the_lockout_keep_the_full_address(self):
+        addresses = [f"2001:db8:1:2::{index + 1:x}" for index in range(9)]
+        for address in addresses:
+            await self.client.post(
+                "/api/login", json={"username": "op", "password": "wrong-password"}, headers={"X-Forwarded-For": address},
+            )
+        rows = [(row["action"], row["peer"]) for row in reversed(self.log.recent())]
+        self.assertEqual(rows, [("login failed", address) for address in addresses[:8]] + [
+            ("login locked out", addresses[8]),
         ])
 
 

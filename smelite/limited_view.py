@@ -13,7 +13,8 @@ so ``limited`` sends them to everyone (arakasi1/sm-elite#36).
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
 the page doesn't show is still published if it is sent. The live connection's
-handler is wrapped by ``capped`` so one address can't tie up the hub.
+handler is wrapped by ``capped`` so one client can't tie up the hub; an IPv6
+client counts per /64 (``limit_key``, arakasi1/sm-elite#64).
 """
 
 from __future__ import annotations
@@ -25,12 +26,15 @@ from typing import Any
 
 from aiohttp import web
 
+from .limit_key import limit_key
+
 # Bootstrap keys about how the site is set up, not about the network.
 SITE_KEYS = ("admin_tools", "needs_setup", "setup_code_file")
 # Connection history and favorites: refused, not trimmed, so the answer can't tell whether they exist.
 LOGIN_PATHS = frozenset({"/api/sessions", "/api/sessions.csv", "/api/favorites", "/api/favorites/watch"})
 
-# Live connections one client address may hold without logging in: a few tabs, not a hub's worth of polling.
+# Live connections one client (an IPv4 address or IPv6 /64) may hold without logging in: a few tabs, not a hub's
+# worth of polling.
 SOCKETS_PER_ADDRESS = 10
 
 
@@ -66,7 +70,8 @@ def trim_bootstrap(request: web.Request, reply: dict[str, Any]) -> dict[str, Any
 
 
 def _held_sockets(engine: Any) -> Counter[str]:
-    """Live connections held per address by people who aren't logged in, kept on the engine so each app counts its own."""
+    """Live connections held per client (``limit_key``) by people who aren't logged in, kept on the engine so each app
+    counts its own."""
     held = getattr(engine, "limited_sockets", None)
     if held is None:
         held = engine.limited_sockets = Counter()
@@ -74,25 +79,26 @@ def _held_sockets(engine: Any) -> Counter[str]:
 
 
 def capped(handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
-    """Wrap the live connection's handler: in the limited view, each address holds at most SOCKETS_PER_ADDRESS.
+    """Wrap the live connection's handler: in the limited view, each client holds at most SOCKETS_PER_ADDRESS.
 
-    The address is the one after trusted-proxy handling. A connection past the
-    cap gets a 429 before the upgrade, so nothing is logged as an error. The slot
-    is taken before the upgrade and freed however the handler ends.
+    The client is the address after trusted-proxy handling, counted by
+    ``limit_key``: an IPv6 address by its /64. A connection past the cap gets a
+    429 before the upgrade, so nothing is logged as an error. The slot is taken
+    before the upgrade and freed however the handler ends.
     """
     @functools.wraps(handler)
     async def wrapper(request: web.Request) -> web.StreamResponse:
         if not applies(request):
             return await handler(request)
         held = _held_sockets(request.app["engine"])
-        address = request.remote or ""
-        if held[address] >= SOCKETS_PER_ADDRESS:
+        client = limit_key(request.remote or "")
+        if held[client] >= SOCKETS_PER_ADDRESS:
             return web.json_response({"error": "too many live connections from this address; log in for more"}, status=429)
-        held[address] += 1
+        held[client] += 1
         try:
             return await handler(request)
         finally:
-            held[address] -= 1
-            if held[address] <= 0:
-                del held[address]
+            held[client] -= 1
+            if held[client] <= 0:
+                del held[client]
     return wrapper

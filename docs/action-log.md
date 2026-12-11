@@ -8,7 +8,7 @@ Admins find it under **System**, then **Action log**. It lists each control acti
 - **refused**: the dashboard said no: the user lacks the role, the node is outside their node limit, the input was not valid, or they tried too often. The detail holds the reason shown to them.
 - **failed**: the dashboard tried and Asterisk or the server did not do it, for example when Asterisk rejects a command. A wrong password at login is recorded as `login failed` with the result failed.
 
-Refusals are recorded only for logged-in users. Requests from visitors who are not logged in are left out, apart from logins and login lockouts, so nobody can fill the log by poking at the API. Logins themselves are limited to 8 failures per address in 5 minutes; attempts past that are turned away. The first one turned away is recorded as `login locked out`, refused, with the address; the rest of that lockout are not recorded. Once an old failure ages out and the address tries again, a new lockout is recorded the same way.
+Refusals are recorded only for logged-in users. Requests from visitors who are not logged in are left out, apart from logins and login lockouts, so nobody can fill the log by poking at the API. Logins themselves are limited to 8 failures per address in 5 minutes (an IPv6 address counts with the rest of its /64); attempts past that are turned away. The first one turned away is recorded as `login locked out`, refused, with the address; the rest of that lockout are not recorded. Once an old failure ages out and the address tries again, a new lockout is recorded the same way.
 
 A scheduled action that is skipped (its owner was removed or lost access to the node) is recorded as refused, and one Asterisk rejects as failed.
 

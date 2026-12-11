@@ -7,7 +7,7 @@ from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
 
 from smelite.auth import AuthStore, setup_code, setup_code_matches
-from smelite.server import setup
+from smelite.server import forwarded, setup
 
 
 class SetupCodeTests(unittest.TestCase):
@@ -29,13 +29,13 @@ class SetupEndpointTests(AioHTTPTestCase):
         data = Path(self.tmp.name)
         self.recorded = []
         self.engine = SimpleNamespace(
-            settings=SimpleNamespace(demo=False, data_dir=data),
+            settings=SimpleNamespace(demo=False, data_dir=data, trusted_proxies={"127.0.0.1", "::1"}),
             auth=AuthStore(data / "smelite.db"),
             login_failures={},
             record=lambda user, action, **fields: self.recorded.append((user, action)),
         )
         self.code = setup_code(data / "setup-code")
-        app = web.Application()
+        app = web.Application(middlewares=[forwarded])
         app["engine"] = self.engine
         app.router.add_post("/api/setup", setup)
         return app
@@ -45,8 +45,11 @@ class SetupEndpointTests(AioHTTPTestCase):
         self.engine.auth.close()
         self.tmp.cleanup()
 
-    async def post(self, code):
-        return await self.client.post("/api/setup", json={"username": "owner", "password": "long-password", "code": code})
+    async def post(self, code, address=None):
+        headers = {"X-Forwarded-For": address} if address else {}
+        return await self.client.post(
+            "/api/setup", json={"username": "owner", "password": "long-password", "code": code}, headers=headers,
+        )
 
     async def test_wrong_code_is_refused(self):
         response = await self.post("WRONG-CODE-0000")
@@ -65,6 +68,13 @@ class SetupEndpointTests(AioHTTPTestCase):
         for _ in range(8):
             await self.post("NOPE-NOPE-NOPE")
         self.assertEqual((await self.post(self.code)).status, 429)
+
+    async def test_guesses_from_one_ipv6_64_share_the_limit(self):
+        # arakasi1/sm-elite#64: a client with a /64 can pick any address in it.
+        for index in range(8):
+            await self.post("NOPE-NOPE-NOPE", f"2001:db8:1:2::{index + 1:x}")
+        self.assertEqual((await self.post(self.code, "2001:db8:1:2::ff")).status, 429)
+        self.assertEqual((await self.post(self.code, "2001:db8:1:3::1")).status, 200)
 
 
 if __name__ == "__main__":

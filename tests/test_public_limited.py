@@ -418,6 +418,45 @@ class LimitedSocketCapTests(SocketCapApp, AioHTTPTestCase):
         await self.connect()
 
 
+class IPv6SocketCapTests(SocketCapApp, AioHTTPTestCase):
+    """IPv6 clients count per /64, since a client with a /64 can pick any address in it (arakasi1/sm-elite#64)."""
+
+    def spread(self, count, network="2001:db8:1:2"):
+        return [f"{network}::{index + 1:x}" for index in range(count)]
+
+    async def test_addresses_in_one_64_share_the_cap(self):
+        self.engine.settings.public = "limited"
+        for address in self.spread(SOCKETS_PER_ADDRESS):
+            await self.connect(address)
+        self.assertEqual(await self.refused("2001:db8:1:2:ffff::99"), 429)
+
+    async def test_each_64_has_its_own_cap(self):
+        self.engine.settings.public = "limited"
+        for address in self.spread(SOCKETS_PER_ADDRESS):
+            await self.connect(address)
+        for address in self.spread(SOCKETS_PER_ADDRESS, "2001:db8:1:3"):
+            await self.connect(address)
+        self.assertEqual(await self.refused("2001:db8:1:3::99"), 429)
+
+    async def test_ipv4_still_counts_per_address(self):
+        await self.fill("limited", "203.0.113.5")
+        await self.fill("limited", "203.0.113.6")
+        self.assertEqual(await self.refused("203.0.113.5"), 429)
+
+    async def test_a_logged_in_user_from_a_full_64_is_not_capped(self):
+        token = self.log_in("viewer")
+        self.engine.settings.public = "limited"
+        for address in self.spread(SOCKETS_PER_ADDRESS):
+            await self.connect(address)
+        await self.connect("2001:db8:1:2::99", token=token)
+        self.assertEqual(await self.refused("2001:db8:1:2::99"), 429)
+
+    async def test_read_has_no_cap(self):
+        self.engine.settings.public = "read"
+        for address in self.spread(SOCKETS_PER_ADDRESS + 1):
+            await self.connect(address)
+
+
 class NoRolesSocketTests(SocketCapApp, AioHTTPTestCase):
     """The stock demo's nodes with read: no cap, as before."""
 

@@ -4,7 +4,7 @@
 
 | Section | Keys |
 | --- | --- |
-| `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `limited` lets anyone watch the network but not what's about running the site, and caps someone who isn't logged in at 10 live connections per client address (behind a trusted proxy, the client's own address, not the proxy's; the next is refused with HTTP 429), `none` requires a login; anything else means `read`; see [Who sees what](users.md#who-sees-what)), `data_dir`, `demo`, `trusted_proxies` |
+| `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `limited` lets anyone watch the network but not what's about running the site, and caps someone who isn't logged in at 10 live connections per client address (behind a trusted proxy, the client's own address, not the proxy's; an IPv6 client counts per /64; the next is refused with HTTP 429), `none` requires a login; anything else means `read`; see [Who sees what](users.md#who-sees-what)), `data_dir`, `demo`, `trusted_proxies` |
 | `[site]` | `title`, `callsign`, `location`, `welcome`, `stylesheet` (the [site stylesheet](themes.md#site-stylesheet-and-fonts); default `custom.css` beside `smelite.ini`, so `/etc/sm-elite/custom.css`) |
 | `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive`, `control`, `key_events` and `rx_meter` ([below](#node-roles-labels-and-operators)) |
 | `[favorites]` | `directory` holding Supermon-style `favorites.ini` files |

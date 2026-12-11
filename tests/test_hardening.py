@@ -633,6 +633,67 @@ class ParallelLoginTests(AioHTTPTestCase):
         self.assertEqual(len(self.engine.login_failures["127.0.0.1"]), 3)
 
 
+class PerNetworkLimitTests(AioHTTPTestCase):
+    """The failed-attempt limiter counts IPv6 clients per /64 (arakasi1/sm-elite#64), through the real forwarded-for."""
+
+    async def get_application(self):
+        from smelite.server import account_password, forwarded, login
+
+        async def verify(name, password):
+            return User(name, "operator", None) if password == "right" else None
+
+        self.engine = SimpleNamespace(
+            settings=SimpleNamespace(trusted_proxies={"127.0.0.1", "::1"}),
+            login_failures={},
+            login_lockouts={},
+            auth=SimpleNamespace(
+                verify_async=verify,
+                get_user=lambda name: None,
+                set_password=lambda *args, **kwargs: None,
+                create_session=lambda user: "token",
+            ),
+            record=lambda user, action, **fields: None,
+        )
+
+        @web.middleware
+        async def session(request, handler):
+            request["user"] = User("op", "operator", None) if request.path == "/password" else None
+            request["token"] = "t"
+            return await handler(request)
+
+        app = web.Application(middlewares=[forwarded, session])
+        app["engine"] = self.engine
+        app.router.add_post("/login", login)
+        app.router.add_post("/password", account_password)
+        return app
+
+    async def send(self, path, address, password="guess"):
+        body = {"username": "op", "password": password} if path == "/login" else {"current": password, "password": "x" * 8}
+        response = await self.client.post(path, json=body, headers={"X-Forwarded-For": address})
+        return response.status
+
+    async def test_login_failures_spread_over_a_64_share_the_limit(self):
+        from smelite.server import FAILURE_LIMIT
+
+        for index in range(FAILURE_LIMIT):
+            self.assertEqual(await self.send("/login", f"2001:db8:1:2::{index + 1:x}"), 401)
+        self.assertEqual(await self.send("/login", "2001:db8:1:2:abcd::1", "right"), 429)
+        self.assertEqual(await self.send("/login", "2001:db8:1:3::1", "right"), 200)
+
+    async def test_ipv4_keys_are_unchanged(self):
+        await self.send("/login", "203.0.113.5")
+        self.assertEqual(list(self.engine.login_failures), ["203.0.113.5"])
+
+    async def test_password_changes_share_the_64_count_with_logins(self):
+        from smelite.server import FAILURE_LIMIT
+
+        for index in range(FAILURE_LIMIT):
+            path = "/login" if index % 2 else "/password"
+            self.assertIn(await self.send(path, f"2001:db8:1:2::{index + 1:x}"), (401, 403))
+        self.assertEqual(await self.send("/password", "2001:db8:1:2::ff", "right"), 429)
+        self.assertEqual(await self.send("/password", "2001:db8:9:9::1", "right"), 200)
+
+
 class HelperStopTests(unittest.IsolatedAsyncioTestCase):
     async def test_stop_is_bounded_when_a_child_keeps_the_pipes(self):
         import os
@@ -701,9 +762,9 @@ class LongLineTailTests(unittest.TestCase):
             self.assertEqual(tail_lines(path, 5, block=64).count("\n"), 2)
 
 
-def confirm_request(verify, failures=None):
-    engine = SimpleNamespace(auth=SimpleNamespace(verify_async=verify), login_failures=failures or {})
-    return SimpleNamespace(app={"engine": engine}, remote="192.0.2.9")
+def confirm_request(verify, failures=None, remote="192.0.2.9"):
+    engine = SimpleNamespace(auth=SimpleNamespace(verify_async=verify), login_failures={} if failures is None else failures)
+    return SimpleNamespace(app={"engine": engine}, remote=remote)
 
 
 class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
@@ -738,6 +799,20 @@ class DemotedConfirmTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(web.HTTPTooManyRequests):
             await _confirm_password(request, User("admin", "admin", None), {"password": "guess"})
         self.assertEqual(verify.await_count, FAILURE_LIMIT)
+
+    async def test_wrong_passwords_from_one_64_share_the_limit(self):
+        from smelite.server import FAILURE_LIMIT, _confirm_password
+
+        verify = mock.AsyncMock(return_value=None)
+        failures = {}
+        admin = User("admin", "admin", None)
+        for index in range(FAILURE_LIMIT):
+            with self.assertRaises(web.HTTPForbidden):
+                await _confirm_password(confirm_request(verify, failures, f"2001:db8:1:2::{index + 1:x}"), admin, {"password": "guess"})
+        with self.assertRaises(web.HTTPTooManyRequests):
+            await _confirm_password(confirm_request(verify, failures, "2001:db8:1:2::ff"), admin, {"password": "guess"})
+        with self.assertRaises(web.HTTPForbidden):
+            await _confirm_password(confirm_request(verify, failures, "2001:db8:1:3::1"), admin, {"password": "guess"})
 
 
 class SnapshotSocket:
