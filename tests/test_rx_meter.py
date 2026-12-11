@@ -54,8 +54,9 @@ class ParserTests(unittest.TestCase):
                 self.assertIsNone(parse_rx_stats(raw))
 
     def test_the_payload_names_its_fields(self):
-        self.assertEqual(parse_rx_stats(TICKET_LINE).payload(),
-                         {"peak": -2.1, "avg": -32.0, "min": -60.0, "max": -12.0, "clips": 0})
+        self.assertEqual(parse_rx_stats(TICKET_LINE).payload(-61.0),
+                         {"peak": -2.1, "avg": -32.0, "min": -60.0, "max": -12.0, "clips": 0, "floor": -61.0})
+        self.assertIsNone(parse_rx_stats(TICKET_LINE).payload(None)["floor"])
 
     def test_only_the_exact_commands_the_gate_passes(self):
         self.assertEqual(COMMANDS, {"usbradio": "radio tune menu-support Y", "simpleusb": "susb tune menu-support Y"})
@@ -148,7 +149,8 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertGreater(len(self.asked), 2)
         self.assertEqual(self.asked[0], ("1990", "radio tune menu-support Y"))
-        self.assertEqual(self.published[0], ("1990", {"peak": -1.1, "avg": -9.0, "min": -10.0, "max": -8.0, "clips": 0}))
+        self.assertEqual(self.published[0],
+                         ("1990", {"peak": -1.1, "avg": -9.0, "min": -10.0, "max": -8.0, "clips": 0, "floor": -10.0}))
         self.keyed(on=False)
         await self.settle()
         asked = len(self.asked)
@@ -192,6 +194,61 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(dropped - taken[avg] >= HOLD for avg in shown), (dropped, shown, taken))
         self.assertTrue([avg for avg, when in taken.items() if dropped - when < HOLD and avg not in shown])
         self.assertEqual(self.published[-1], ("1990", None))
+
+    async def test_the_floor_is_the_quietest_frame_of_the_key_up_including_readings_held_back(self):
+        # The carrier's own level (CTCSS tone and noise, before the DSP) shows in the quietest 20 ms frame, through speech too.
+        start = self.clock.now
+        later = iter([-20, -24, -22, -25, -23] + [-21] * 20)
+
+        async def ask(node, login, command):
+            # The first second holds squelch noise, whose quietest frame is still loud.
+            low = -12 if self.clock.now - start < SETTLE else next(later)
+            return f"RxAudioStats: Pk -5.0  Avg Pwr -18  Min {low}  Max -12  dBFS  ClipCnt 0"
+        self.meter._ask = ask
+        for _ in range(10):
+            self.keyed()
+            await self.settle(2)
+            self.clock.now += INTERVAL
+        shown = [level for _node, level in self.published if level]
+        self.assertTrue(shown)
+        # The first reading shown already counts one behind it (-24), though that one isn't shown yet.
+        self.assertEqual((shown[0]["min"], shown[0]["floor"]), (-20.0, -24.0))
+        floors = [level["floor"] for level in shown]
+        self.assertEqual(floors, sorted(floors, reverse=True))
+        self.assertEqual(floors[-1], -25.0)
+
+    async def test_silence_doesn_t_set_the_floor(self):
+        # A window of digital silence (-96) mid-key-up would pin the floor far below the carrier.
+        start = self.clock.now
+
+        async def ask(node, login, command):
+            if self.clock.now - start < SETTLE + 2.0:
+                return "RxAudioStats: Pk -96.0  Avg Pwr -96  Min -96  Max -96  dBFS  ClipCnt 0"
+            return "RxAudioStats: Pk -5.0  Avg Pwr -18  Min -24  Max -12  dBFS  ClipCnt 0"
+        self.meter._ask = ask
+        for _ in range(16):
+            self.keyed()
+            await self.settle(2)
+            self.clock.now += INTERVAL
+        floors = [level["floor"] for _node, level in self.published if level]
+        self.assertIsNone(floors[0])
+        self.assertEqual(floors[-1], -24.0)
+        self.assertNotIn(-96.0, floors)
+
+    async def test_each_key_up_starts_a_new_floor(self):
+        self.replies["1990"] = "RxAudioStats: Pk -5.0  Avg Pwr -30  Min -40  Max -20  dBFS  ClipCnt 0"
+        self.keyed()
+        await self.settle(40)
+        self.keyed(on=False)
+        await self.settle()
+        self.assertEqual(self.published[-1], ("1990", None))
+        count = len(self.published)
+        self.replies["1990"] = "RxAudioStats: Pk -5.0  Avg Pwr -18  Min -24  Max -12  dBFS  ClipCnt 0"
+        self.keyed()
+        await self.settle(40)
+        later = [level["floor"] for _node, level in self.published[count:] if level]
+        self.assertTrue(later)
+        self.assertEqual(set(later), {-24.0})
 
     async def test_a_key_up_shorter_than_a_second_shows_nothing(self):
         self.keyed()
@@ -342,6 +399,20 @@ class DemoTests(unittest.TestCase):
         self.assertGreater(ridge.avg, -12)
         self.assertLess(mesa.avg, -25)
         self.assertGreater(ridge.avg, mesa.avg)
+
+    def test_a_keyed_repeater_has_a_carrier_floor_below_its_talker(self):
+        # Like a real usbradio input: the quietest frame sits at the carrier, the loudest well above it.
+        for node, second in (("1990", 4), ("1991", 44)):
+            with self.subTest(node=node):
+                level = parse_rx_stats(demo_network.rx_stats(node, COMMANDS["usbradio"], self.at(second)))
+                self.assertGreater(level.low, -60)
+                self.assertGreaterEqual(level.high - level.low, 6)
+                self.assertGreater(level.avg, level.low)
+
+    def test_mesa_peak_rises_less_above_its_carrier_than_ridge_hill(self):
+        ridge = parse_rx_stats(demo_network.rx_stats("1990", COMMANDS["usbradio"], self.at(4)))
+        mesa = parse_rx_stats(demo_network.rx_stats("1991", COMMANDS["usbradio"], self.at(44)))
+        self.assertGreater(ridge.high - ridge.low, mesa.high - mesa.low)
 
     def test_silence_while_not_keyed(self):
         quiet = parse_rx_stats(demo_network.rx_stats("1990", COMMANDS["usbradio"], self.at(30)))

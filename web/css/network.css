@@ -59,8 +59,8 @@
 }
 .lamp.on::before { background: var(--lamp); box-shadow: 0 0 6px var(--lamp); }
 
-/* RX level meter (arakasi1/sm-elite#36): average power as the bar, the held peak as a tick, on −60…0 dBFS.
-   The shaded end of the track is above the −12 dBFS average target. */
+/* RX level meter (arakasi1/sm-elite#36): the loudest 20 ms frame as the bar and the held peak as a tick, from the
+   key-up's carrier floor to 0 dBFS (js/network.js). The shaded end of the track is above the −3 dBFS peak target. */
 .rx-meter { display: flex; align-items: center; gap: 0.4rem; font-size: 0.74rem; color: var(--muted); }
 .rx-track {
   position: relative;
@@ -75,7 +75,7 @@
 .rx-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  width: var(--rx-avg, 0%);
+  width: var(--rx-level, 0%);
   background: var(--local);
   border-radius: inherit;
   transition: width 0.18s linear;

@@ -445,9 +445,14 @@ def _tx_until(node: str, when: float) -> tuple[float, int]:
     return seconds, keyups
 
 
-# Fork feature (RX level meter): each repeater's talker, as (average power, peak) in dBFS. Ridge Hill's talker is
-# hot and clips; Mesa Peak's is weak. The demo's repeaters run usbradio, so a simpleusb command finds no driver.
+# Fork feature (RX level meter): each repeater's talker, as (average power, peak) in dBFS, and the carrier under
+# it (CTCSS tone and noise, which the driver measures too), the quietest frame. Ridge Hill's talker is hot and
+# clips; Mesa Peak's barely rises above its carrier. The demo's repeaters run usbradio, so a simpleusb command
+# finds no driver.
 RX_LEVELS = {RIDGE: (-7.0, -0.1), MESA: (-31.0, -14.0), CANYON: (-18.0, -5.0), PARTNER: (-15.0, -4.0)}
+RX_CARRIER = {RIDGE: -30.0, MESA: -33.0, CANYON: -28.0, PARTNER: -27.0}
+# How far a talker's loudest 20 ms frame stands above its average power, in dB.
+RX_LOUDEST_OVER_AVG = 6.0
 
 
 def rx_stats(node: str, command: str, now: float) -> str:
@@ -457,15 +462,16 @@ def rx_stats(node: str, command: str, now: float) -> str:
         return (f"Response: Success\r\nOutput: No such command '{command}' "
                 f"(type 'core show help {word}' for other possible commands)\r\n\r\n")
     avg, peak = RX_LEVELS.get(node, (-96.0, -96.0))
+    carrier = RX_CARRIER.get(node, -96.0)
     if not snapshot(node, now).get("rx_keyed"):
-        avg, peak = -96.0, -96.0
+        avg, peak, carrier = -96.0, -96.0, -96.0
     # Speech: a slow swing of a few dB, the same for everyone who reads it at that moment.
     swing = 3.0 * math.sin(now * 2.1) + 1.5 * math.sin(now * 5.3)
     avg = min(0.0, avg + swing) if avg > -96 else avg
     peak = min(0.0, peak + swing / 2) if peak > -96 else peak
     clips = 12 if peak >= -0.5 else 0
-    line = (f"RxAudioStats: Pk {peak:5.1f}  Avg Pwr {avg:3.0f}  Min {max(-96.0, avg - 9):3.0f}  "
-            f"Max {min(0.0, avg + 4):3.0f}  dBFS  ClipCnt {clips}")
+    line = (f"RxAudioStats: Pk {peak:5.1f}  Avg Pwr {avg:3.0f}  Min {min(carrier, avg):3.0f}  "
+            f"Max {min(0.0, avg + RX_LOUDEST_OVER_AVG):3.0f}  dBFS  ClipCnt {clips}")
     return f"Response: Success\r\nOutput: {line}\r\n\r\n"
 
 

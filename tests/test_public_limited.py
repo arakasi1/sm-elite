@@ -281,7 +281,8 @@ class LiveRxLevelTests(HistoryApp, AioHTTPTestCase):
         for public, token in (("limited", None), ("read", None), ("limited", self.log_in("viewer"))):
             socket, _replayed = await self.open(public, token)
             sockets.append(socket)
-        level = {"type": "rx_level", "node": self.NODE, "data": {"peak": -2.1, "avg": -32.0, "min": -60.0, "max": -12.0, "clips": 0}}
+        level = {"type": "rx_level", "node": self.NODE, "data": {"peak": -2.1, "avg": -32.0, "min": -60.0, "max": -12.0, "clips": 0,
+                                                                    "floor": -60.0}}
         await self.engine.hub.publish_rx_level(self.NODE, level["data"])
         cleared = {"type": "rx_level", "node": self.NODE, "data": None}
         await self.engine.hub.publish_rx_level(self.NODE, None)

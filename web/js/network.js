@@ -85,7 +85,7 @@ function tileFor(id) {
       <span class="lamp lamp-rx" title="Someone is keyed on its input">RX</span>
       <span class="lamp lamp-tx"><span>TX</span> <span class="reason"></span></span>
     </p>
-    <div class="rx-meter" role="meter" aria-label="Receive level, average power" aria-valuemin="${RX_FLOOR}" aria-valuemax="0" style="--rx-target: ${rxPercent(RX_AVG_TARGET)}%" hidden>
+    <div class="rx-meter" role="meter" aria-label="Receive level above the carrier" aria-valuemin="${RX_SCALE_LOW}" aria-valuemax="0" hidden>
       <span class="rx-track"><span class="rx-fill"></span><span class="rx-peak"></span></span>
       <span class="rx-read"></span><span class="rx-clip" hidden>CLIP</span>
     </div>
@@ -119,8 +119,14 @@ function renderTile(snap) {
 
 // ---- RX level meter (arakasi1/sm-elite#36) ----
 
-// The bar's scale in dBFS, and the ASL USB-interface targets: average ≤ −12, peak ≤ −3, no clips.
-const RX_FLOOR = -60;
+// The bar starts at the key-up's carrier floor (its quietest frame: CTCSS tone and noise) and runs to 0 dBFS,
+// so voice shows as its rise above the carrier rather than a few dB on a fixed scale. The bottom is kept
+// between RX_SCALE_LOW and RX_SCALE_HIGH, so a quiet input or a hot carrier still leaves a usable bar, and
+// RX_SCALE_LOW stands in until the floor is known. The reading is measured from the same bottom.
+// The ASL USB-interface targets: average ≤ −12, peak ≤ −3, no clips. The shade marks the peak target, so the
+// tick (the held peak) in the shade means amber.
+const RX_SCALE_LOW = -60;
+const RX_SCALE_HIGH = -18;
 const RX_AVG_TARGET = -12;
 const RX_PEAK_TARGET = -3;
 const RX_PEAK_HOLD_MS = 1500;
@@ -128,8 +134,8 @@ const RX_CLIP_HOLD_MS = 2000;
 // Per repeater: the held peak and when it was set, and when it last clipped.
 const rxHeld = new Map();
 
-function rxPercent(db) {
-  return Math.max(0, Math.min(100, ((db - RX_FLOOR) / -RX_FLOOR) * 100));
+function rxPercent(db, bottom) {
+  return Math.max(0, Math.min(100, ((db - bottom) / -bottom) * 100));
 }
 
 function dbText(db, digits = 0) {
@@ -153,17 +159,25 @@ function onRxLevel(id, level) {
   if (level.clips > 0) held.clipAt = now;
   rxHeld.set(id, held);
   const clipping = now - held.clipAt < RX_CLIP_HOLD_MS;
+  const floor = Number.isFinite(level.floor) ? level.floor : RX_SCALE_LOW;
+  const bottom = Math.max(RX_SCALE_LOW, Math.min(RX_SCALE_HIGH, floor));
+  const loudest = Math.max(bottom, level.max);
+  const above = Math.round(loudest - bottom);
   const meter = tile.querySelector(".rx-meter");
   meter.hidden = false;
   meter.classList.toggle("hot", level.avg > RX_AVG_TARGET || held.peak > RX_PEAK_TARGET);
   meter.classList.toggle("clipping", clipping);
-  meter.style.setProperty("--rx-avg", `${rxPercent(level.avg)}%`);
-  meter.style.setProperty("--rx-peak", `${rxPercent(held.peak)}%`);
-  meter.setAttribute("aria-valuenow", String(Math.round(level.avg)));
-  meter.setAttribute("aria-valuetext", `average ${dbText(level.avg)} dBFS, peak ${dbText(held.peak, 1)} dBFS${clipping ? ", clipping" : ""}`);
-  meter.title = `Average ${dbText(level.avg)} dBFS · peak ${dbText(level.peak, 1)} dBFS · ${level.clips} clipped samples in the last second\n`
+  meter.style.setProperty("--rx-target", `${rxPercent(RX_PEAK_TARGET, bottom)}%`);
+  meter.style.setProperty("--rx-level", `${rxPercent(loudest, bottom)}%`);
+  meter.style.setProperty("--rx-peak", `${rxPercent(held.peak, bottom)}%`);
+  meter.setAttribute("aria-valuemin", String(Math.round(bottom)));
+  meter.setAttribute("aria-valuenow", String(Math.round(loudest)));
+  meter.setAttribute("aria-valuetext", `${above} dB above the carrier, peak ${dbText(held.peak, 1)} dBFS${clipping ? ", clipping" : ""}`);
+  const carrier = Number.isFinite(level.floor) ? `carrier ${dbText(level.floor)} dBFS` : "carrier not measured yet";
+  meter.title = `${above} dB above the bar's start (${dbText(bottom)} dBFS): loudest 20 ms ${dbText(level.max)} dBFS, ${carrier}\n`
+    + `Average ${dbText(level.avg)} dBFS · peak ${dbText(level.peak, 1)} dBFS · ${level.clips} clipped samples in the last second\n`
     + `Targets: average ${dbText(RX_AVG_TARGET)}, peak ${dbText(RX_PEAK_TARGET)} dBFS or lower, no clips`;
-  meter.querySelector(".rx-read").textContent = `${dbText(level.avg)} dB`;
+  meter.querySelector(".rx-read").textContent = `+${above} dB`;
   meter.querySelector(".rx-clip").hidden = !clipping;
 }
 

@@ -17,7 +17,8 @@ USB device.
 
 ``RxMeter`` asks a repeater for that line several times a second while polls
 see its RX keyed and a page watches it, on connections of its own, so the
-meter never slows a poll. A reply without the line (``allstar-ami-gate`` with
+meter never slows a poll. Each reading it publishes carries its key-up's floor
+(see ``RxMeter._run``). A reply without the line (``allstar-ami-gate`` with
 ``[rx_audio_stats]`` off, a command the node doesn't have, no USB device) is a
 normal answer. It is logged once and the node isn't asked again for
 REFUSED_RETRY. A dropped connection is held off for DOWN_RETRY without a log
@@ -55,6 +56,8 @@ SETTLE = 1.0
 HOLD = 0.5
 # With no poll reporting RX keyed for this long, the meter stops by itself.
 STALE = 3.0
+# The driver's reading for digital silence (no input at all): never a carrier floor.
+SILENCE = -96.0
 # How long a node that answered without the line, or didn't answer, is left alone.
 REFUSED_RETRY = 300.0
 DOWN_RETRY = 30.0
@@ -77,9 +80,10 @@ class RxLevel(NamedTuple):
     high: float
     clips: int
 
-    def payload(self) -> dict[str, Any]:
-        """The reading as the page gets it."""
-        return {"peak": self.peak, "avg": self.avg, "min": self.low, "max": self.high, "clips": self.clips}
+    def payload(self, floor: float | None) -> dict[str, Any]:
+        """The reading as the page gets it, with its key-up's carrier floor (None until one is known)."""
+        return {"peak": self.peak, "avg": self.avg, "min": self.low, "max": self.high, "clips": self.clips,
+                "floor": floor}
 
 
 def parse_rx_stats(raw: str) -> RxLevel | None:
@@ -158,7 +162,12 @@ class RxMeter:
         cancelled = False
         began = self.clock()
         # Readings past SETTLE, with when each was taken, waiting out HOLD.
-        waiting: deque[tuple[float, dict[str, Any]]] = deque()
+        waiting: deque[tuple[float, RxLevel]] = deque()
+        # The carrier floor: the quietest frame (Min) of the key-up so far, readings still waiting out HOLD
+        # included. The driver measures before its DSP, so the carrier alone (CTCSS tone and noise) sets it,
+        # and it holds through speech, whose gaps are longer than a frame. The page draws the loudest frame
+        # (Max) from there up to 0 dBFS, so voice shows as its rise above the carrier.
+        floor: float | None = None
         try:
             while self._wanted(node):
                 started = self.clock()
@@ -180,9 +189,11 @@ class RxMeter:
                     log.info("RX meter: %s answers %r again", node, command)
                 taken = self.clock()
                 if taken - began >= SETTLE:
-                    waiting.append((taken, level.payload()))
+                    waiting.append((taken, level))
+                    if level.low > SILENCE:
+                        floor = level.low if floor is None else min(floor, level.low)
                 while waiting and self.clock() - waiting[0][0] >= HOLD:
-                    await self.publish(node, waiting.popleft()[1])
+                    await self.publish(node, waiting.popleft()[1].payload(floor))
                     shown = True
                 await self.sleep(max(0.0, INTERVAL - (self.clock() - started)))
         except asyncio.CancelledError:

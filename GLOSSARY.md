@@ -68,3 +68,5 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Limited view**
 : What someone who isn't logged in gets with `public = limited`: the live network and its activity, without what is about running the site (operator tags, host facts, the root-helper flag, setup state) or its records (connection history, favorites and their activity). Not to be confused with a Visitor (a session class) or with an *operator account* (the login role), which, like every logged-in user, gets the full view its role allows. "Limited" here is about the site's `public` setting, not an operator account limited to certain nodes.
 
+**Carrier floor**
+: The RX level meter's zero for one key-up: the quietest 20 ms frame (`Min` in the driver's RxAudioStats) seen since the key-up's first second, digital silence (−96) aside. The driver measures its input before the DSP, so the carrier alone (CTCSS tone and noise) reads well above silence, and the floor stays there through speech. The tile draws the loudest frame from the floor up to 0 dBFS, and reads it as dB above the carrier. Not the squelch setting, and not a deviation in kHz.
