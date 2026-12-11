@@ -1,3 +1,12 @@
+sm-elite (0.2.24+fork7) unstable; urgency=medium
+
+  * Fix: the RX level meter no longer jumps at the start of every key-up.
+    The driver's figures cover the last second, so at first they still
+    held the squelch noise from before the carrier came up. The meter
+    now shows from one second into each key-up.
+
+ -- Cody Anderson <cody@arakasi.net>  Fri, 11 Dec 2026 09:55:28 -0700
+
 sm-elite (0.2.24+fork6) unstable; urgency=medium
 
   * New: an RX level meter on repeater tiles. While a repeater's RX lamp
