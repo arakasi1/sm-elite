@@ -1,3 +1,15 @@
+sm-elite (0.2.24+fork6) unstable; urgency=medium
+
+  * New: an RX level meter on repeater tiles. While a repeater's RX lamp
+    is lit, its tile shows the receive level: a bar for average power, a
+    held peak, and CLIP after any clipped sample. It turns amber past the
+    ASL targets (average -12 dBFS, peak -3 dBFS). Turn it on per repeater
+    with `rx_meter = usbradio` or `rx_meter = simpleusb` in nodes.ini.
+    Behind allstar-ami-gate, turn on the gate's `[rx_audio_stats]`. A
+    node that refuses the command shows no meter and logs one line.
+
+ -- Cody Anderson <cody@arakasi.net>  Fri, 11 Dec 2026 08:42:41 -0700
+
 sm-elite (0.2.24+fork5) unstable; urgency=medium
 
   * New: `[server] public = limited`, for a dashboard open to the
