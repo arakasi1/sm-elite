@@ -20,6 +20,7 @@ including a short tap that app_rpt's kerchunk filter keeps off the air.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from collections import deque
@@ -442,6 +443,30 @@ def _tx_until(node: str, when: float) -> tuple[float, int]:
     seconds += sum(max(0.0, min(end, into) - start) for start, end in spans)
     keyups = int(cycles) * len(spans) + sum(1 for start, _end in spans if start <= into)
     return seconds, keyups
+
+
+# Fork feature (RX level meter): each repeater's talker, as (average power, peak) in dBFS. Ridge Hill's talker is
+# hot and clips; Mesa Peak's is weak. The demo's repeaters run usbradio, so a simpleusb command finds no driver.
+RX_LEVELS = {RIDGE: (-7.0, -0.1), MESA: (-31.0, -14.0), CANYON: (-18.0, -5.0), PARTNER: (-15.0, -4.0)}
+
+
+def rx_stats(node: str, command: str, now: float) -> str:
+    """``node``'s reply to an RxAudioStats command at ``now``: its talker's level while RX is keyed, else silence."""
+    if not command.startswith("radio "):
+        word = command.split()[0]
+        return (f"Response: Success\r\nOutput: No such command '{command}' "
+                f"(type 'core show help {word}' for other possible commands)\r\n\r\n")
+    avg, peak = RX_LEVELS.get(node, (-96.0, -96.0))
+    if not snapshot(node, now).get("rx_keyed"):
+        avg, peak = -96.0, -96.0
+    # Speech: a slow swing of a few dB, the same for everyone who reads it at that moment.
+    swing = 3.0 * math.sin(now * 2.1) + 1.5 * math.sin(now * 5.3)
+    avg = min(0.0, avg + swing) if avg > -96 else avg
+    peak = min(0.0, peak + swing / 2) if peak > -96 else peak
+    clips = 12 if peak >= -0.5 else 0
+    line = (f"RxAudioStats: Pk {peak:5.1f}  Avg Pwr {avg:3.0f}  Min {max(-96.0, avg - 9):3.0f}  "
+            f"Max {min(0.0, avg + 4):3.0f}  dBFS  ClipCnt {clips}")
+    return f"Response: Success\r\nOutput: {line}\r\n\r\n"
 
 
 def nodestat(node: str, now: float, tz: tzinfo | None = None) -> str:

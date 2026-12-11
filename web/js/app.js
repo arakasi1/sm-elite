@@ -1599,6 +1599,8 @@ function connectSocket() {
       onNetworkView(message.data);
     } else if (message.type === "today") {
       onToday(message.data);
+    } else if (message.type === "rx_level") { // Fork feature (RX level meter): js/network.js
+      onRxLevel(message.node, message.data);
     }
   });
   socket.addEventListener("close", async () => {

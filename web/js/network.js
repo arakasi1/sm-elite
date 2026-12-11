@@ -85,6 +85,10 @@ function tileFor(id) {
       <span class="lamp lamp-rx" title="Someone is keyed on its input">RX</span>
       <span class="lamp lamp-tx"><span>TX</span> <span class="reason"></span></span>
     </p>
+    <div class="rx-meter" role="meter" aria-label="Receive level, average power" aria-valuemin="${RX_FLOOR}" aria-valuemax="0" style="--rx-target: ${rxPercent(RX_AVG_TARGET)}%" hidden>
+      <span class="rx-track"><span class="rx-fill"></span><span class="rx-peak"></span></span>
+      <span class="rx-read"></span><span class="rx-clip" hidden>CLIP</span>
+    </div>
     <p class="tile-counts" hidden></p>
     <div class="tile-actions"></div>`;
   tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
@@ -104,12 +108,69 @@ function renderTile(snap) {
   if (!snap.online) hubs.textContent += ` · ${snap.error || "offline"}`;
   const rx = tile.querySelector(".lamp.lamp-rx");
   rx.classList.toggle("on", Boolean(snap.online && snap.rx_keyed));
+  if (!rx.classList.contains("on")) clearRxLevel(tile, snap.node);
   const mode = snap.online ? (snap.tx || "idle") : "idle";
   const tx = tile.querySelector(".lamp.lamp-tx");
   tx.className = `lamp lamp-tx tx-${mode}`;
   tx.classList.toggle("on", mode !== "idle");
   tx.title = TX_REASON_TITLE[mode] || "Not transmitting";
   tx.querySelector(".reason").textContent = TX_REASON[mode] || "";
+}
+
+// ---- RX level meter (arakasi1/sm-elite#36) ----
+
+// The bar's scale in dBFS, and the ASL USB-interface targets: average ≤ −12, peak ≤ −3, no clips.
+const RX_FLOOR = -60;
+const RX_AVG_TARGET = -12;
+const RX_PEAK_TARGET = -3;
+const RX_PEAK_HOLD_MS = 1500;
+const RX_CLIP_HOLD_MS = 2000;
+// Per repeater: the held peak and when it was set, and when it last clipped.
+const rxHeld = new Map();
+
+function rxPercent(db) {
+  return Math.max(0, Math.min(100, ((db - RX_FLOOR) / -RX_FLOOR) * 100));
+}
+
+function dbText(db, digits = 0) {
+  return db.toFixed(digits).replace(/^-/, "\u2212");
+}
+
+// The websocket's rx_level message: a reading while RX is keyed, or null when it ends.
+function onRxLevel(id, level) {
+  const tile = networkTile(id);
+  if (!tile) return;
+  if (!level) {
+    clearRxLevel(tile, id);
+    return;
+  }
+  const now = performance.now();
+  const held = rxHeld.get(id) || { peak: -Infinity, peakAt: 0, clipAt: -Infinity };
+  if (level.peak >= held.peak || now - held.peakAt > RX_PEAK_HOLD_MS) {
+    held.peak = level.peak;
+    held.peakAt = now;
+  }
+  if (level.clips > 0) held.clipAt = now;
+  rxHeld.set(id, held);
+  const clipping = now - held.clipAt < RX_CLIP_HOLD_MS;
+  const meter = tile.querySelector(".rx-meter");
+  meter.hidden = false;
+  meter.classList.toggle("hot", level.avg > RX_AVG_TARGET || held.peak > RX_PEAK_TARGET);
+  meter.classList.toggle("clipping", clipping);
+  meter.style.setProperty("--rx-avg", `${rxPercent(level.avg)}%`);
+  meter.style.setProperty("--rx-peak", `${rxPercent(held.peak)}%`);
+  meter.setAttribute("aria-valuenow", String(Math.round(level.avg)));
+  meter.setAttribute("aria-valuetext", `average ${dbText(level.avg)} dBFS, peak ${dbText(held.peak, 1)} dBFS${clipping ? ", clipping" : ""}`);
+  meter.title = `Average ${dbText(level.avg)} dBFS · peak ${dbText(level.peak, 1)} dBFS · ${level.clips} clipped samples in the last second\n`
+    + `Targets: average ${dbText(RX_AVG_TARGET)}, peak ${dbText(RX_PEAK_TARGET)} dBFS or lower, no clips`;
+  meter.querySelector(".rx-read").textContent = `${dbText(level.avg)} dB`;
+  meter.querySelector(".rx-clip").hidden = !clipping;
+}
+
+function clearRxLevel(tile, id) {
+  rxHeld.delete(String(id));
+  const meter = tile.querySelector(".rx-meter");
+  if (meter) meter.hidden = true;
 }
 
 // ---- Hub cards ----

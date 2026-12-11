@@ -6,7 +6,7 @@
 | --- | --- |
 | `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `limited` lets anyone watch the network but not what's about running the site, and caps someone who isn't logged in at 10 live connections per client address (behind a trusted proxy, the client's own address, not the proxy's; the next is refused with HTTP 429), `none` requires a login; anything else means `read`; see [Who sees what](users.md#who-sees-what)), `data_dir`, `demo`, `trusted_proxies` |
 | `[site]` | `title`, `callsign`, `location`, `welcome`, `stylesheet` (the [site stylesheet](themes.md#site-stylesheet-and-fonts); default `custom.css` beside `smelite.ini`, so `/etc/sm-elite/custom.css`) |
-| `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive`, `control` and `key_events` ([below](#node-roles-labels-and-operators)) |
+| `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive`, `control`, `key_events` and `rx_meter` ([below](#node-roles-labels-and-operators)) |
 | `[favorites]` | `directory` holding Supermon-style `favorites.ini` files |
 | `[commands]` | `file` with the command templates for the More commands menu |
 | `[database]` | `url`, `file`, `private` (your own node names, see [Private node names](node-names.md)), `refresh_minutes` for the AllStar node directory |
@@ -30,6 +30,7 @@ These `nodes.ini` keys describe a linked network: hubs that other nodes join, an
 | `exclusive` | `yes` (default) or `no` | Repeaters and partner hubs: `yes` means it should sit in at most one hub, so Move replaces its hub link; `no` means it may sit in several, and Move is offered as Add, dropping nothing. Either way, a repeater linked to several hubs is listed in all of them |
 | `control` | `direct` (default) or `hub` | Repeaters: how [Move, Remove and Disconnect](fork-features.md#manager-verbs-move-add-remove-disconnect-undo) reach it. `direct` sends the link commands to the repeater's own AMI login; `hub` has the hubs dial and drop it, for repeaters whose login is read-only (such a repeater can only move between hubs, and Disconnect drops only its hub links, leaving any links it made itself) |
 | `key_events` | `yes` (default) or `no` | Repeaters: count local RF key-ups from app_rpt's AMI key events, exact however short, on a session of their own ([exact key-ups](fork-features.md#exact-key-ups-from-key-events)). The login needs `read = call` in `manager.conf`. `no` counts them from polls only. Means nothing on other nodes |
+| `rx_meter` | `no` (default), `usbradio` or `simpleusb` | Repeaters: show an [RX level meter](fork-features.md#rx-level-meter-on-repeater-tiles) on the tile while RX is keyed, read from the named USB driver's `RxAudioStats`. Through `allstar-ami-gate`, its `[rx_audio_stats]` section must be on. Means nothing on other nodes |
 
 Once any node has a role:
 
@@ -69,6 +70,6 @@ role = repeater
 label = Ridge Hill
 ```
 
-Only `role`, `label`, `operator`, `exclusive`, `control` and `key_events` are read from such a section. A hostless section whose number isn't in any `multinodes` is ignored with a warning. Older SM-Elite versions skip these sections, so the file still loads there.
+Only `role`, `label`, `operator`, `exclusive`, `control`, `key_events` and `rx_meter` are read from such a section. A hostless section whose number isn't in any `multinodes` is ignored with a warning. Older SM-Elite versions skip these sections, so the file still loads there.
 
 The root helper that saves files works only in fixed folders: `/etc/asterisk`, `/etc/sm-elite`, and `/usr/local/share/asterisk/sounds`. You can point `[admin] config_dir`, `[sounds] directory`, or the config file itself (`--config`, `SMELITE_CONFIG`) somewhere else, and SM-Elite will read from there, but the Admin page then refuses to save those files, restore them from a settings backup, or save and delete announcements. Playing existing sounds still works. See [Admin](admin.md).

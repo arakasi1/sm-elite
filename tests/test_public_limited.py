@@ -273,6 +273,24 @@ class LiveFavoritesActivityTests(HistoryApp, AioHTTPTestCase):
             await socket.close()
 
 
+class LiveRxLevelTests(HistoryApp, AioHTTPTestCase):
+    """The RX level meter (arakasi1/sm-elite#36) is live activity: limited sends it to everyone, like read."""
+
+    async def test_every_socket_watching_the_repeater_gets_its_rx_level(self):
+        sockets = []
+        for public, token in (("limited", None), ("read", None), ("limited", self.log_in("viewer"))):
+            socket, _replayed = await self.open(public, token)
+            sockets.append(socket)
+        level = {"type": "rx_level", "node": self.NODE, "data": {"peak": -2.1, "avg": -32.0, "min": -60.0, "max": -12.0, "clips": 0}}
+        await self.engine.hub.publish_rx_level(self.NODE, level["data"])
+        cleared = {"type": "rx_level", "node": self.NODE, "data": None}
+        await self.engine.hub.publish_rx_level(self.NODE, None)
+        for socket in sockets:
+            self.assertEqual(await socket.receive_json(timeout=5), level)
+            self.assertEqual(await socket.receive_json(timeout=5), cleared)
+            await socket.close()
+
+
 class NoRolesHistoryTests(HistoryApp, AioHTTPTestCase):
     """A site with no role keys: read still shares history and favorites; limited keeps them the same way."""
 

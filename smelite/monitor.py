@@ -34,6 +34,7 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker, Keyup
 from .keyevents import KeyEvents, KeyListener, event_hosts  # Fork feature (exact key-ups)
+from .rxmeter import COMMANDS as RX_METER_COMMANDS, RxMeter  # Fork feature (RX level meter)
 from .totals import DailyTotals, TotalsStore, zone
 from .isp import IspLookup
 from .sessions import CLASS_METRICS, SessionStore, SessionTracker, parse_allowlist
@@ -171,6 +172,10 @@ class Hub:
             return
         self.network_view = view
         await self.publish({"type": "network_view", "data": view})
+
+    async def publish_rx_level(self, node: str, level: dict | None) -> None:
+        """Fork feature (RX level meter): a repeater's RX level to the pages watching it; None clears it."""
+        await self.publish({"type": "rx_level", "node": node, "data": level}, only=node)
 
     async def publish_today(self, payload: dict) -> None:
         """Fork feature (daily totals): today's counters for every node, on change only."""
@@ -336,6 +341,8 @@ class Engine:
         )
         self.hub = Hub()
         self.pool = AmiPool()
+        # Fork feature (RX level meter): repeaters' RxAudioStats while keyed, on connections of its own.
+        self.rx_meter = RxMeter(self.hub.publish_rx_level, ask=self._demo_rx_stats if settings.demo else None)
         self.stats = StatsCache()
         self.stats_limit = StatsLimiter(gap=settings.stats_gap)
         self.http: aiohttp.ClientSession | None = None
@@ -425,6 +432,7 @@ class Engine:
         await asyncio.gather(*self._tasks, *waiting, return_exceptions=True)
         # Fork feature (exact key-ups): before Last heard closes.
         await self.key_listener.close()
+        await self.rx_meter.close()  # Fork feature (RX level meter)
         await self.pool.close()
         # Fork feature (air time): stop NodeStat reads before the totals are saved.
         if self.air_time is not None:
@@ -543,6 +551,8 @@ class Engine:
             await self._record(snapshot)
             # Fork feature (air time): app_rpt's TX time, every nodestat_seconds.
             self._read_air_time(snapshot)
+            # Fork feature (RX level meter).
+            self._meter_rx(snapshot, watched)
             # Fork feature (connection history).
             self._track_sessions(snapshot)
             if cfg is not None and node_id == cfg.node and node_id in watched:
@@ -627,6 +637,23 @@ class Engine:
             cfg = self.settings.node_by_id(node_id)
             login = cfg.ami() if cfg is not None else None
             self.air_time.ask(node_id, login, time.time(), self.settings.nodestat_seconds)
+
+    # Fork feature (RX level meter): read a metered repeater's RX level while its RX is keyed and a page watches it.
+    def _meter_rx(self, snapshot: dict, watched: set[str]) -> None:
+        node_id = str(snapshot.get("node"))
+        if node_id not in self.network.repeaters:
+            return
+        driver = self.settings.node_info(node_id).rx_meter
+        if not driver:
+            return
+        cfg = self.settings.node_by_id(node_id)
+        keyed = bool(snapshot.get("online") and snapshot.get("rx_keyed")) and node_id in watched
+        self.rx_meter.update(node_id, cfg.ami() if cfg is not None else None, RX_METER_COMMANDS[driver], keyed)
+
+    # Fork feature (RX level meter): the hub demo answers the meter from its traffic script.
+    @staticmethod
+    async def _demo_rx_stats(node: str, _login: dict | None, command: str) -> str:
+        return demo.demo_network.rx_stats(node, command, time.time())
 
     async def rebuild_totals(self) -> None:
         """Recount today from Last heard: at startup, and after a settings restore."""

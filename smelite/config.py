@@ -24,6 +24,8 @@ log = logging.getLogger("smelite")
 
 ROLES = ("hub", "repeater")
 CONTROL_MODES = ("direct", "hub")
+# Fork feature (RX level meter): the drivers whose RxAudioStats the meter reads (rxmeter.COMMANDS).
+RX_METER_DRIVERS = ("usbradio", "simpleusb")
 
 
 @dataclass
@@ -37,6 +39,8 @@ class NodeInfo:
     control: str = "direct"
     # Fork feature (exact key-ups): repeaters' local key-ups from AMI key events; no = from polls only.
     key_events: bool = True
+    # Fork feature (RX level meter): the repeater's USB driver, to read its RX level; "" = off.
+    rx_meter: str = ""
 
 
 @dataclass
@@ -215,7 +219,14 @@ def _node_info(entry: configparser.SectionProxy) -> NodeInfo:
         exclusive=exclusive not in {"no", "false", "0"},
         control=_choice(entry, "control", CONTROL_MODES, "direct"),
         key_events=_yes_no(entry, "key_events", True),
+        rx_meter=_rx_meter(entry),
     )
+
+
+# Fork feature (RX level meter): the driver named by rx_meter; "" when it is no, unset or unknown.
+def _rx_meter(entry: configparser.SectionProxy) -> str:
+    driver = _choice(entry, "rx_meter", (*RX_METER_DRIVERS, "no"), "no")
+    return "" if driver == "no" else driver
 
 
 # Fork feature (exact key-ups): a yes/no key; anything else is a warning and the default.

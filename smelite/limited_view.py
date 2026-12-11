@@ -7,6 +7,9 @@ the site (operator tags, the root-helper flag, setup state, host facts) or its
 records (connection history, favorites and their activity). Roles decide what
 logged-in people get, the same under every value.
 
+The RX level meter's ``rx_level`` messages are live activity, like the RX lamp,
+so ``limited`` sends them to everyone (arakasi1/sm-elite#36).
+
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
 the page doesn't show is still published if it is sent. The live connection's

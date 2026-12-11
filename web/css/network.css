@@ -59,6 +59,53 @@
 }
 .lamp.on::before { background: var(--lamp); box-shadow: 0 0 6px var(--lamp); }
 
+/* RX level meter (arakasi1/sm-elite#36): average power as the bar, the held peak as a tick, on −60…0 dBFS.
+   The shaded end of the track is above the −12 dBFS average target. */
+.rx-meter { display: flex; align-items: center; gap: 0.4rem; font-size: 0.74rem; color: var(--muted); }
+.rx-track {
+  position: relative;
+  flex: 1;
+  height: 0.45rem;
+  border-radius: 999px;
+  background:
+    linear-gradient(to right, transparent var(--rx-target, 80%), color-mix(in srgb, #f0b429 22%, transparent) var(--rx-target, 80%)),
+    color-mix(in srgb, var(--idle) 25%, var(--bg));
+  overflow: hidden;
+}
+.rx-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--rx-avg, 0%);
+  background: var(--local);
+  border-radius: inherit;
+  transition: width 0.18s linear;
+}
+.rx-peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--rx-peak, 0%) - 1px);
+  width: 2px;
+  background: var(--text);
+  transition: left 0.18s linear;
+}
+.rx-meter.hot .rx-fill { background: #f0b429; }
+.rx-meter.clipping .rx-peak { background: var(--danger); }
+.rx-read { min-width: 3.2em; text-align: right; font-weight: 600; }
+.rx-meter.hot .rx-read { color: #f0b429; }
+[data-theme="light"] .rx-meter.hot .rx-read { color: #8a5a00; }
+.rx-clip {
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  background: var(--danger);
+  color: var(--bg);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rx-fill, .rx-peak { transition: none; }
+}
+
 .hub-card header { flex-wrap: wrap; }
 .hub-card h2 { margin: 0; margin-right: auto; }
 .hub-meta { font-size: 0.8rem; }
