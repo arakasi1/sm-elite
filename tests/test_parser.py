@@ -25,7 +25,7 @@ XSTAT = "\r\n".join([
     "LinkedNodes: T27339, R28404, C2000",
     "Var: RPT_RXKEYED=0",
     "Var: RPT_TXKEYED=1",
-    "Var: RPT_TXEKEYED=0",
+    "Var: RPT_ETXKEYED=0",
     "Var: cpu_temp=51.4",
     "Var: WX=72F",
     "Var: ALERT=None",
@@ -94,6 +94,12 @@ class ParserTests(unittest.TestCase):
         snap["remote_keyed"] = False
         snap["tx_keyed"] = True
         self.assertEqual(tx_state(snap), "telemetry")
+
+    def test_telemetry_tx_is_read_from_rpt_etxkeyed(self):
+        # Fork fix (arakasi1/sm-elite#53): nodes send RPT_ETXKEYED, not RPT_TXEKEYED.
+        keyed = build_snapshot("1998", XSTAT.replace("RPT_ETXKEYED=0", "RPT_ETXKEYED=1"), SAW, desc="Demo")
+        self.assertTrue(keyed["tx_extra"])
+        self.assertFalse(build_snapshot("1998", XSTAT, SAW, desc="Demo")["tx_extra"])
 
     def test_voter_json(self):
         raw = "\r\n".join([

@@ -352,7 +352,8 @@ def build_snapshot(
         "desc": desc,
         "rx_keyed": variables.get("RPT_RXKEYED") == "1",
         "tx_keyed": variables.get("RPT_TXKEYED") == "1",
-        "tx_extra": variables.get("RPT_TXEKEYED") == "1",
+        # Fork fix (arakasi1/sm-elite#53): app_rpt names it RPT_ETXKEYED.
+        "tx_extra": variables.get("RPT_ETXKEYED") == "1",
         "remote_keyed": remote_node is not None,
         "remote_keyed_node": remote_node,
         "uptime": uptime,
