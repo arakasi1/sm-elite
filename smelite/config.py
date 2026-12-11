@@ -341,7 +341,8 @@ def load_settings(path: Path) -> Settings:
     if "trusted_proxies" in server:
         settings.trusted_proxies = set(_split_nodes(server["trusted_proxies"]))
     settings.public = server.get("public", settings.public).strip().lower()
-    if settings.public not in {"read", "none"}:
+    # Fork feature (public limited): a third value; anything unknown still means read.
+    if settings.public not in {"read", "none", "limited"}:
         settings.public = "read"
     settings.demo = server.get("demo", "no").strip().lower() in {"yes", "true", "1"}
     settings.data_dir = resolve(server.get("data_dir", "../data"))

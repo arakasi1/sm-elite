@@ -35,6 +35,7 @@ from .sessions import Private as SessionPrivate
 from .statspage import stats_on, stats_page
 from .verbs import UNDO_SECONDS, Change, Verbs
 from . import sysinfo
+from . import limited_view  # Fork feature (public limited)
 from .sounds import MAX_UPLOAD_BYTES, SCOPES
 
 log = logging.getLogger("smelite")
@@ -435,7 +436,8 @@ async def bootstrap(request: web.Request) -> web.Response:
     for item in nodes:
         item.update(asdict(settings.node_info(item["id"])))
     nodes.sort(key=lambda item: settings.display_key(item["id"]))
-    return web.json_response({
+    # Fork feature (public limited): with limited, someone who isn't logged in gets no operator tags or setup facts.
+    return web.json_response(limited_view.trim_bootstrap(request, {
         "title": settings.title,
         "callsign": settings.callsign,
         "location": settings.location,
@@ -464,7 +466,7 @@ async def bootstrap(request: web.Request) -> web.Response:
         "commands": _command_items(settings) if _require(request, "operator") else [],
         "site_theme": _site_theme(engine),
         "disconnect_first_default": _disconnect_first_default(engine),
-    })
+    }))
 
 
 def _site_theme(engine: Engine) -> dict | None:
@@ -538,7 +540,8 @@ async def health(request: web.Request) -> web.Response:
         "watching": sorted(engine.hub.wanted()),
     }
     # Fork fix (public none): the login screen needs ok/demo/watching, not the machine's vitals.
-    if engine.settings.public != "none" or request["user"] is not None:
+    # Fork feature (public limited): nor does someone who isn't logged in with limited.
+    if limited_view.may_see_host(request):
         reply["host"] = _host_facts()
     return web.json_response(reply)
 

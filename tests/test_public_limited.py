@@ -1,0 +1,155 @@
+"""public = limited (fork feature): what someone who isn't logged in receives, through the HTTP app."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase
+
+from smelite.astdb import NodeDirectory
+from smelite.auth import AuthStore
+from smelite.config import NodeConfig, load_settings
+from smelite.monitor import Engine
+from smelite.server import bootstrap, forwarded, guard, headers, health, heard
+
+HUB_DEMO = Path(__file__).resolve().parent.parent / "config" / "hub-demo" / "smelite.ini"
+STOCK = Path(__file__).resolve().parent.parent / "config" / "smelite.ini"
+PARTNER_HUB = "1997"  # the hub demo's made-up partner hub, the one node with an operator tag
+LEFT_OUT = {"admin_tools", "needs_setup", "setup_code_file"}
+
+
+class PublicSettingTests(unittest.TestCase):
+    def load(self, value):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "smelite.ini"
+            path.write_text(f"[server]\npublic = {value}\n", encoding="utf-8")
+            return load_settings(path).public
+
+    def test_limited_is_accepted_and_unknown_values_still_fall_back_to_read(self):
+        self.assertEqual(self.load("limited"), "limited")
+        self.assertEqual(self.load(" Limited "), "limited")
+        self.assertEqual(self.load("none"), "none")
+        self.assertEqual(self.load("bogus"), "read")
+
+
+class SiteApp:
+    """The real middlewares and handlers on a real site (not demo mode), asked as each client under each public value."""
+
+    def settings(self):
+        return load_settings(HUB_DEMO)
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = self.settings()
+        settings.demo = False
+        settings.data_dir = data
+        settings.sessions_enabled = False
+        self.auth = AuthStore(data / "smelite.db")
+        self.engine = Engine(settings, auth=self.auth, directory=NodeDirectory(data / "astdb.txt", data / "private.txt", "", 15))
+        # The real middlewares and handlers; create_app would also start polling.
+        app = web.Application(middlewares=[forwarded, headers, guard])
+        app["engine"] = self.engine
+        app.router.add_get("/api/bootstrap", bootstrap)
+        app.router.add_get("/api/health", health)
+        app.router.add_get("/api/heard", heard)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.auth.close()
+        self.tmp.cleanup()
+
+    def log_in(self, role):
+        self.auth.create_user(role, "long-password", role)
+        return self.auth.create_session(self.auth.get_user(role))
+
+    async def ask(self, path, public, token=None):
+        self.engine.settings.public = public
+        response = await self.client.get(path, headers={"Cookie": f"smelite={token}"} if token else {})
+        return response.status, await response.json()
+
+
+class LimitedAppTests(SiteApp, AioHTTPTestCase):
+    """The hub demo's nodes, with the partner hub's operator tag."""
+
+    async def test_not_logged_in_gets_no_operator_tags_or_setup_and_helper_facts(self):
+        status, reply = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual(status, 200)
+        self.assertFalse(LEFT_OUT & set(reply), reply.keys())
+        self.assertEqual([node for node in reply["nodes"] if "operator" in node], [])
+        # What the page needs for cards, the network strip, Last heard and Stats stays.
+        self.assertIn(PARTNER_HUB, [node["id"] for node in reply["nodes"]])
+        self.assertTrue(all({"id", "label", "role"} <= set(node) for node in reply["nodes"]))
+        self.assertEqual((reply["public"], reply["network"], reply["user"]), ("limited", True, None))
+
+    async def test_read_still_gives_the_same_to_someone_not_logged_in(self):
+        status, reply = await self.ask("/api/bootstrap", "read")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(reply), {
+            "title", "callsign", "location", "welcome", "demo", "public", "needs_setup", "setup_code_file",
+            "admin_tools", "dvswitch", "user", "nodes", "network", "sessions", "stats_page", "groups",
+            "favorites", "commands", "site_theme", "disconnect_first_default",
+        })
+        self.assertEqual(reply["needs_setup"], True)
+        self.assertEqual(reply["setup_code_file"], str(Path(self.tmp.name) / "setup-code"))
+        self.assertIs(reply["admin_tools"], False)
+        tags = {node["id"]: node["operator"] for node in reply["nodes"]}
+        self.assertEqual(tags[PARTNER_HUB], "VRA")
+        self.assertEqual(set(tags.values()), {"", "VRA"})
+
+    async def test_not_logged_in_gets_ok_without_host_facts(self):
+        status, reply = await self.ask("/api/health", "limited")
+        self.assertEqual(status, 200)
+        self.assertNotIn("host", reply)
+        self.assertEqual((reply["ok"], reply["demo"]), (True, False))
+        self.assertIn("watching", reply)
+        status, reply = await self.ask("/api/health", "read")
+        self.assertIn("host", reply)
+
+    async def test_logged_in_users_get_what_read_gives_them(self):
+        for role in ("viewer", "operator", "admin"):
+            token = self.log_in(role)
+            _, limited = await self.ask("/api/bootstrap", "limited", token)
+            _, read = await self.ask("/api/bootstrap", "read", token)
+            self.assertEqual(limited.pop("public"), "limited")
+            read.pop("public")
+            self.assertEqual(limited, read, role)
+            self.assertEqual(limited["user"]["role"], role)
+            self.assertTrue(LEFT_OUT <= set(limited), role)
+            self.assertIn((PARTNER_HUB, "VRA"), [(node["id"], node["operator"]) for node in limited["nodes"]])
+            _, reply = await self.ask("/api/health", "limited", token)
+            self.assertIn("host", reply, role)
+
+    async def test_limited_keeps_the_live_apis_open_like_read(self):
+        status, _ = await self.ask("/api/heard", "limited")
+        self.assertEqual(status, 200)
+        status, _ = await self.ask("/api/heard", "none")
+        self.assertEqual(status, 401)
+
+
+class NoRolesSiteTests(SiteApp, AioHTTPTestCase):
+    """A site with no role keys (the stock demo's nodes): read is unchanged, limited trims the same keys."""
+
+    def settings(self):
+        settings = load_settings(STOCK)
+        settings.nodes = [
+            NodeConfig(node="1998", host="demo", port=0, user="demo", password="", voters=["1998"], label="Demo repeater"),
+            NodeConfig(node="1999", host="demo", port=0, user="demo", password="", label="Second demo"),
+        ]
+        return settings
+
+    async def test_read_is_unchanged_and_limited_leaves_out_the_same_keys(self):
+        _, read = await self.ask("/api/bootstrap", "read")
+        self.assertTrue(LEFT_OUT <= set(read))
+        self.assertEqual([(node["id"], node["operator"]) for node in read["nodes"]], [("1998", ""), ("1999", "")])
+        self.assertIn("host", (await self.ask("/api/health", "read"))[1])
+        _, limited = await self.ask("/api/bootstrap", "limited")
+        self.assertFalse(LEFT_OUT & set(limited))
+        self.assertEqual([set(node) & {"operator"} for node in limited["nodes"]], [set(), set()])
+        self.assertNotIn("host", (await self.ask("/api/health", "limited"))[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

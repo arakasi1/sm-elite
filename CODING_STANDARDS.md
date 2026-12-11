@@ -12,7 +12,7 @@ Fields that identify a visitor (IP address, ISP) are decided for each row agains
 
 ## Bounded work on public endpoints
 
-Anything a logged-out visitor can call (`public = read`) has a fixed cap on the rows it reads and the work it does per request, across every pass and query it makes, not only the first query. Matching that would be quadratic is indexed instead (by node, then time). Network calls to outside services stay paced (`StatsLimiter`), never per client.
+Anything a logged-out visitor can call (`public = read` or `limited`) has a fixed cap on the rows it reads and the work it does per request, across every pass and query it makes, not only the first query. Matching that would be quadratic is indexed instead (by node, then time). Network calls to outside services stay paced (`StatsLimiter`), never per client.
 
 ## Upstream edits stay small and labelled
 

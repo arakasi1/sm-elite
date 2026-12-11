@@ -180,3 +180,16 @@ This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork
 ## Host vars off the live connection (general fix)
 
 This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"). There is no setting. A node's live connection no longer carries its host `vars` (`cpu_temp`, `cpu_up`, `cpu_load`, `ALERT`, `WX`, `DISK`). The page never read them, but with `public = read` anyone could. The `status` block is cut to `alert` and `wx`, the only parts the page shows; its temperature, load, disk and uptime stay on the server. The machine stats in the header pill come from the host health check and are unchanged.
+
+## Public = limited
+
+A third `[server] public` value for a dashboard open to the internet. With `public = limited`, someone who isn't logged in sees the live network and its activity (node cards, links, who's keyed, the network strip, Last heard, today's counters and the Stats page), and the server leaves out what is about running the site:
+
+- **Startup data** without each node's operator tag, the root-helper flag, the setup state and the setup-code path.
+- **The health check** with its "ok" answer and no host facts, so the page shows no health pill.
+
+Logged-in viewers, operator accounts and admins get exactly what they get with `read`. See [Who sees what](users.md#who-sees-what).
+
+- **Turn it on:** `public = limited` in `[server]`. Create the admin account first: the page offers no first-run setup to someone who isn't logged in with `limited`.
+- **Settings:** `public` (`read`, the default; `limited`; `none`). An unknown value still means `read`, and sites with `read` or `none` see no change.
+
