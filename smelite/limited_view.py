@@ -8,17 +8,24 @@ decide what logged-in people get, the same under every value.
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
-the page doesn't show is still published if it is sent.
+the page doesn't show is still published if it is sent. The live connection's
+handler is wrapped by ``capped`` so one address can't tie up the hub.
 """
 
 from __future__ import annotations
 
+import functools
+from collections import Counter
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiohttp import web
 
 # Bootstrap keys about how the site is set up, not about the network.
 SITE_KEYS = ("admin_tools", "needs_setup", "setup_code_file")
+
+# Live connections one client address may hold without logging in: a few tabs, not a hub's worth of polling.
+SOCKETS_PER_ADDRESS = 10
 
 
 def applies(request: web.Request) -> bool:
@@ -43,3 +50,36 @@ def trim_bootstrap(request: web.Request, reply: dict[str, Any]) -> dict[str, Any
     for node in reply["nodes"]:
         node.pop("operator", None)
     return reply
+
+
+def _held_sockets(engine: Any) -> Counter[str]:
+    """Live connections held per address by people who aren't logged in, kept on the engine so each app counts its own."""
+    held = getattr(engine, "limited_sockets", None)
+    if held is None:
+        held = engine.limited_sockets = Counter()
+    return held
+
+
+def capped(handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> Callable[[web.Request], Awaitable[web.StreamResponse]]:
+    """Wrap the live connection's handler: in the limited view, each address holds at most SOCKETS_PER_ADDRESS.
+
+    The address is the one after trusted-proxy handling. A connection past the
+    cap gets a 429 before the upgrade, so nothing is logged as an error. The slot
+    is taken before the upgrade and freed however the handler ends.
+    """
+    @functools.wraps(handler)
+    async def wrapper(request: web.Request) -> web.StreamResponse:
+        if not applies(request):
+            return await handler(request)
+        held = _held_sockets(request.app["engine"])
+        address = request.remote or ""
+        if held[address] >= SOCKETS_PER_ADDRESS:
+            return web.json_response({"error": "too many live connections from this address; log in for more"}, status=429)
+        held[address] += 1
+        try:
+            return await handler(request)
+        finally:
+            held[address] -= 1
+            if held[address] <= 0:
+                del held[address]
+    return wrapper

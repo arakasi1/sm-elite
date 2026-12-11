@@ -192,4 +192,5 @@ Logged-in viewers, operator accounts and admins get exactly what they get with `
 
 - **Turn it on:** `public = limited` in `[server]`. Create the admin account first: the page offers no first-run setup to someone who isn't logged in with `limited`.
 - **Settings:** `public` (`read`, the default; `limited`; `none`). An unknown value still means `read`, and sites with `read` or `none` see no change.
+- **Live connections:** someone who isn't logged in may hold 10 per client address. The address is the one after [trusted-proxy](configuration.md) handling, so behind a tunnel or reverse proxy it is the client's own, not the proxy's. The next connection is refused with HTTP 429 before the websocket opens, and nothing is logged as an error; closing a connection frees its slot. Logged-in users aren't capped, and `read` and `none` have no cap.
 

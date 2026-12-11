@@ -1890,6 +1890,7 @@ VERB_LABELS: dict[Handler, str] = {
     network_undo: UNDO,
 }
 
+@limited_view.capped  # Fork feature (public limited): live connections per address for someone not logged in.
 async def websocket(request: web.Request) -> web.WebSocketResponse:
     engine: Engine = request.app["engine"]
     if engine.settings.public == "none" and request["user"] is None:

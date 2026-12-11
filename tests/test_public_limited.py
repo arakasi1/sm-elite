@@ -4,14 +4,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import AioHTTPTestCase
 
 from smelite.astdb import NodeDirectory
 from smelite.auth import AuthStore
 from smelite.config import NodeConfig, load_settings
+from smelite.limited_view import SOCKETS_PER_ADDRESS
 from smelite.monitor import Engine
-from smelite.server import bootstrap, forwarded, guard, headers, health, heard
+from smelite.server import bootstrap, forwarded, guard, headers, health, heard, websocket
 
 HUB_DEMO = Path(__file__).resolve().parent.parent / "config" / "hub-demo" / "smelite.ini"
 STOCK = Path(__file__).resolve().parent.parent / "config" / "smelite.ini"
@@ -149,6 +150,94 @@ class NoRolesSiteTests(SiteApp, AioHTTPTestCase):
         self.assertFalse(LEFT_OUT & set(limited))
         self.assertEqual([set(node) & {"operator"} for node in limited["nodes"]], [set(), set()])
         self.assertNotIn("host", (await self.ask("/api/health", "limited"))[1])
+
+
+class SocketCapApp(SiteApp):
+    """Live connections through the real app, each arriving from the trusted local proxy for a forwarded-for address."""
+
+    ADDRESS = "203.0.113.5"
+
+    async def get_application(self):
+        app = await super().get_application()
+        app.router.add_get("/ws", websocket)
+        self.sockets = []
+        return app
+
+    async def asyncTearDown(self):
+        for socket in self.sockets:
+            await socket.close()
+        await super().asyncTearDown()
+
+    async def connect(self, address=ADDRESS, token=None):
+        headers = {"X-Forwarded-For": f"198.51.100.1, {address}"}
+        if token:
+            headers["Cookie"] = f"smelite={token}"
+        socket = await self.client.ws_connect("/ws", headers=headers)
+        self.sockets.append(socket)
+        return socket
+
+    async def refused(self, address=ADDRESS):
+        """The status of a connection the server refuses before the upgrade."""
+        with self.assertNoLogs(level="WARNING"):
+            with self.assertRaises(WSServerHandshakeError) as caught:
+                await self.connect(address)
+        return caught.exception.status
+
+    async def fill(self, public, address=ADDRESS):
+        self.engine.settings.public = public
+        for _ in range(SOCKETS_PER_ADDRESS):
+            await self.connect(address)
+
+
+class LimitedSocketCapTests(SocketCapApp, AioHTTPTestCase):
+    async def test_not_logged_in_is_refused_past_the_cap_for_its_forwarded_address(self):
+        await self.fill("limited")
+        self.assertEqual(await self.refused(), 429)
+        # Another address behind the same proxy has its own slots.
+        await self.connect("192.0.2.7")
+
+    async def test_closing_a_socket_frees_its_slot(self):
+        await self.fill("limited")
+        await self.sockets.pop().close()
+        # The server frees the slot once its handler sees the close; retry until it has (a round trip each).
+        for _ in range(50):
+            try:
+                await self.connect()
+                break
+            except WSServerHandshakeError as exc:
+                self.assertEqual(exc.status, 429)
+        else:
+            self.fail("the closed socket's slot was never freed")
+        self.assertEqual(await self.refused(), 429)
+
+    async def test_a_logged_in_user_from_the_same_address_is_not_capped(self):
+        token = self.log_in("viewer")
+        await self.fill("limited")
+        for _ in range(SOCKETS_PER_ADDRESS + 1):
+            await self.connect(token=token)
+        self.assertEqual(await self.refused(), 429)
+
+    async def test_requests_that_never_upgrade_hold_no_slot(self):
+        self.engine.settings.public = "limited"
+        for _ in range(SOCKETS_PER_ADDRESS + 1):
+            response = await self.client.get("/ws", headers={"X-Forwarded-For": self.ADDRESS})
+            self.assertEqual(response.status, 400)
+        await self.fill("limited")
+        self.assertEqual(await self.refused(), 429)
+
+    async def test_read_has_no_cap(self):
+        await self.fill("read")
+        await self.connect()
+
+
+class NoRolesSocketTests(SocketCapApp, AioHTTPTestCase):
+    """The stock demo's nodes with read: no cap, as before."""
+
+    settings = NoRolesSiteTests.settings
+
+    async def test_read_has_no_cap(self):
+        await self.fill("read")
+        await self.connect()
 
 
 if __name__ == "__main__":

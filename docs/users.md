@@ -17,7 +17,7 @@ Admins open **Users** to add, edit, or remove accounts. Edit changes the role an
 `[server] public` decides only what someone who isn't logged in gets. Roles decide what logged-in people get, and they are the same under every `public` value.
 
 - **`read`** (the default) lets anyone watch everything a viewer sees. It suits a LAN or a VPN.
-- **`limited`** lets anyone watch the live network and its activity, but the server leaves out what is about running the site. It is meant for a dashboard open to the internet.
+- **`limited`** lets anyone watch the live network and its activity, but the server leaves out what is about running the site. It is meant for a dashboard open to the internet. Someone who isn't logged in may hold 10 live connections per client address; the next is refused (HTTP 429) until one closes.
 - **`none`** shows the login screen until you log in.
 
 An unknown value falls back to `read`.
