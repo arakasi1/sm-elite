@@ -1,3 +1,23 @@
+sm-elite (0.2.24+fork5) unstable; urgency=medium
+
+  * New: `[server] public = limited`, for a dashboard open to the
+    internet. Someone who isn't logged in sees the live network and its
+    activity (node cards, links, who's keyed, the network strip, Last
+    heard, today's counters and the Stats page), but not connection
+    history, favorites, the health pill, operator tags, or how the site
+    is set up. Each address may hold 10 live connections without logging
+    in. People who log in get the same page as before. Create the admin
+    account before switching a new site to `limited`.
+  * Fix: command templates from `commands.ini` are sent only to operator
+    accounts and admins. `GET /api/commands` now needs an operator login.
+  * Fix: the live connection no longer carries each node's host
+    variables (temperature, load, disk, uptime). The page never showed
+    them; SkywarnPlus alerts and weather are unchanged.
+  * Fix: with `public = none`, the login screen no longer receives the
+    machine's load, temperature, disk and uptime.
+
+ -- Cody Anderson <cody@arakasi.net>  Thu, 10 Dec 2026 21:31:23 -0700
+
 sm-elite (0.2.24+fork4) unstable; urgency=medium
 
   * Fix: Disconnect first no longer links when the disconnect-all is
