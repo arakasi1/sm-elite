@@ -29,7 +29,7 @@ Every key-up is kept, however short. A key-up on a node's own receiver shorter t
 
 ## Polling
 
-The local receiver has no timer in AllStar, so SM-Elite only sees it keyed at a poll. A key-up shorter than the time between two polls can fall between them and be missed, so the key-up and kerchunk counts can come out a little low; link key-ups are exact, since app_rpt keeps a timer for each link. Nodes with `role = repeater` are polled every 0.4 s, the fastest SM-Elite polls, whatever their `pollinterval`. SM-Elite polls all its nodes in one cycle that runs as often as its fastest node needs, so while a repeater is polled, every node is polled every 0.4 s. Sites without repeaters keep their `pollinterval` (0.4 s at the fastest, 1 s by default).
+The local receiver has no timer in AllStar, so a poll only sees it keyed while the poll lands. On nodes with `role = repeater`, SM-Elite instead takes the local receiver's key-ups from app_rpt's key events, which come on every change however short the key-up, kerchunks included ([exact key-ups](fork-features.md#exact-key-ups-from-key-events)). Polls count them on other nodes, and on a repeater while its event session is down, turned off (`key_events = no`) or not receiving; there a key-up shorter than the time between two polls can fall between them and be missed. Link key-ups are exact either way, since app_rpt keeps a timer for each link. Nodes with `role = repeater` are polled every 0.4 s, the fastest SM-Elite polls, whatever their `pollinterval`. SM-Elite polls all its nodes in one cycle that runs as often as its fastest node needs, so while a repeater is polled, every node is polled every 0.4 s. Sites without repeaters keep their `pollinterval` (0.4 s at the fastest, 1 s by default).
 
 ## Daily totals
 

@@ -182,8 +182,9 @@ class NetworkTracker:
 # so one key-up on a linked network is stored once per node that heard it. These
 # group them into transmissions when Last heard is read (ADR 0001).
 
-# Link timers are exact, but a local receiver is only seen keyed at a poll, so
-# an origin can start up to a poll late against its echoes.
+# Link timers are exact. A local receiver counted from polls (no role, or a repeater whose key
+# events aren't coming; fork feature: exact key-ups) is only seen keyed at a poll, so an origin
+# can start up to a poll late against its echoes, and an event-timed one by network lag.
 ECHO_SLACK = 1.0
 KERCHUNK_SECONDS = 1.5
 

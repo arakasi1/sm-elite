@@ -35,6 +35,8 @@ class NodeInfo:
     operator: str = ""
     exclusive: bool = True
     control: str = "direct"
+    # Fork feature (exact key-ups): repeaters' local key-ups from AMI key events; no = from polls only.
+    key_events: bool = True
 
 
 @dataclass
@@ -212,7 +214,20 @@ def _node_info(entry: configparser.SectionProxy) -> NodeInfo:
         operator=entry.get("operator", "").strip(),
         exclusive=exclusive not in {"no", "false", "0"},
         control=_choice(entry, "control", CONTROL_MODES, "direct"),
+        key_events=_yes_no(entry, "key_events", True),
     )
+
+
+# Fork feature (exact key-ups): a yes/no key; anything else is a warning and the default.
+def _yes_no(entry: configparser.SectionProxy, key: str, default: bool) -> bool:
+    value = entry.get(key, "").strip().lower()
+    if value in {"yes", "true", "1"}:
+        return True
+    if value in {"no", "false", "0"}:
+        return False
+    if value:
+        log.warning("nodes.ini [%s]: ignoring %s = %s (expected yes or no)", entry.name, key, value)
+    return default
 
 
 # Fork feature (air time, QSOs): a positive number of seconds from [history]; else a warning and the default.

@@ -30,7 +30,7 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : A key-up on a watched node whose source is another watched node: the same audio relayed. Echoes are stored but never shown as their own row.
 
 **Key-up**
-: A user keying a repeater's receiver on RF, each one, including those app_rpt's kerchunk filter holds back. IDs, telemetry and network audio are not key-ups. SM-Elite sees one only if a poll lands while it lasts, so key-ups shorter than a poll can be missed. Key-ups are the underlying count (`keyups` in the daily totals); the page shows them split into overs and kerchunks.
+: A user keying a repeater's receiver on RF, each one, including those app_rpt's kerchunk filter holds back. IDs, telemetry and network audio are not key-ups. On repeaters SM-Elite times each one from app_rpt's key events (an RX 1 and then 0), however short; only while a repeater's event session is down, turned off (`key_events = no`) or not receiving does it fall back to polls, which can miss key-ups shorter than a poll. On nodes without `role = repeater` key-ups come from polls. Key-ups are the underlying count (`keyups` in the daily totals); the page shows them split into overs and kerchunks.
 
 **TX key-up**
 : The transmitter keying, for any reason: local repeat, link audio, IDs, telemetry. app_rpt's `KeyupsToday` counts these, so SM-Elite doesn't show it as key-ups.

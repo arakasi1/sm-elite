@@ -29,6 +29,8 @@ class Keyup:
     ended: float | None = None
     id: int | None = None
     seen: float = 0.0
+    # Fork feature (exact key-ups): started and ended by key events (keyevents.py), so polls leave it alone.
+    events: bool = False
 
     def as_dict(self, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
@@ -67,6 +69,8 @@ class KeyTracker:
     def __init__(self) -> None:
         self.open: dict[tuple[str, str], Keyup] = {}
         self.offline_since: dict[str, float] = {}
+        # Fork feature (exact key-ups): nodes whose local receiver the key event listener follows (keyevents.py).
+        self.listened: set[str] = set()
 
     def live(self, node: str) -> list[Keyup]:
         return [keyup for (owner, _source), keyup in self.open.items() if owner == node]
@@ -87,7 +91,9 @@ class KeyTracker:
         self.offline_since.pop(node, None)
         conns = {str(conn.get("node")): conn for conn in snapshot.get("conns") or []}
         keyed: dict[str, tuple[str, float]] = {}
-        if snapshot.get("rx_keyed"):
+        local = self.open.get((node, LOCAL))
+        # Fork feature (exact key-ups): on a listened node a poll starts no local key-up, only carries its own on.
+        if snapshot.get("rx_keyed") and (node not in self.listened or (local is not None and not local.events)):
             keyed[LOCAL] = (LOCAL_DESC, now)
         for source, conn in conns.items():
             if not conn.get("ptt"):
@@ -99,7 +105,8 @@ class KeyTracker:
         changed = False
         for key, keyup in list(self.open.items()):
             owner, source = key
-            if owner != node or source in keyed:
+            # Fork feature (exact key-ups): the listener ends its own key-ups.
+            if owner != node or source in keyed or keyup.events:
                 continue
             since = _timer((conns.get(source) or {}).get("since_unkey"))
             end = now - since if since is not None else now
@@ -121,7 +128,8 @@ class KeyTracker:
         finished: list[Keyup] = []
         changed = False
         for key, keyup in list(self.open.items()):
-            if key[0] != node:
+            # Fork feature (exact key-ups): a lost poll says nothing about a key-up the key event listener owns.
+            if key[0] != node or keyup.events:
                 continue
             keyup.ended = max(keyup.started, keyup.seen)
             del self.open[key]

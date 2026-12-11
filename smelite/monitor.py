@@ -32,7 +32,8 @@ from .astdb import NodeDirectory
 from .auth import AuthStore
 from .config import Settings
 from .favorites import load_file
-from .history import HistoryStore, KeyTracker
+from .history import HistoryStore, KeyTracker, Keyup
+from .keyevents import KeyEvents, KeyListener, event_hosts  # Fork feature (exact key-ups)
 from .totals import DailyTotals, TotalsStore, zone
 from .isp import IspLookup
 from .sessions import CLASS_METRICS, SessionStore, SessionTracker, parse_allowlist
@@ -278,6 +279,12 @@ class Engine:
             self.daily.observe_air,
             demo=(lambda node, when: demo.demo_network.nodestat(node, when, self.daily.tz)) if settings.demo else None,
         )
+        # Fork feature (exact key-ups): repeaters' local key-ups from app_rpt's AMI key events.
+        hosts = event_hosts(settings, self.network.repeaters)
+        self.key_listener = KeyListener(
+            KeyEvents(self.keys, [node for _login, nodes in hosts for node in nodes]), hosts, self._keyups_done,
+            connect=demo.demo_network.connect_events if settings.demo else None, after_poll=True,
+        )
         self.session_store = sessions
         self.sessions = self._session_tracker(sessions) if settings.sessions_enabled else None
         self._allowlists: dict[str, set[str]] = {}
@@ -374,6 +381,9 @@ class Engine:
             self._tasks.append(asyncio.create_task(self._sessions_loop(), name="sessions"))
         for task in self._tasks:
             task.add_done_callback(self._task_done)
+        # Fork feature (exact key-ups): key events only feed Last heard.
+        if self._recording():
+            self.key_listener.start()
 
     def _task_done(self, task: asyncio.Task) -> None:
         if task.cancelled():
@@ -390,6 +400,8 @@ class Engine:
         for task in [*self._tasks, *waiting]:
             task.cancel()
         await asyncio.gather(*self._tasks, *waiting, return_exceptions=True)
+        # Fork feature (exact key-ups): before Last heard closes.
+        await self.key_listener.close()
         await self.pool.close()
         # Fork feature (air time): stop NodeStat reads before the totals are saved.
         if self.air_time is not None:
@@ -519,11 +531,17 @@ class Engine:
         if not self._recording():
             return
         now = time.time()
+        # Fork feature (exact key-ups): handovers between the key event listener and polls come first.
+        early = self.key_listener.events.before_poll(snapshot, now)
         finished, changed = self.keys.observe(snapshot, now)
         # Fork feature (daily totals): TX time from every poll.
         if self.daily is not None:
             self.daily.observe_tx(snapshot, now)
-        if not changed:
+        await self._keyups_done([*early, *finished], changed or bool(early), now)
+
+    # Fork feature (exact key-ups): store, publish and count finished key-ups, polled or from key events.
+    async def _keyups_done(self, finished: list[Keyup], changed: bool, now: float) -> None:
+        if not changed or not self._recording():
             return
         # Fork feature (last heard by origin): the stored ids, to publish whole transmissions.
         stored = set()

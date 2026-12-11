@@ -33,7 +33,9 @@ class AmiClient:
         self.alive = True
 
     @classmethod
-    async def connect(cls, host: str, port: int, user: str, password: str, timeout: float = 8.0) -> AmiClient:
+    async def connect(
+        cls, host: str, port: int, user: str, password: str, timeout: float = 8.0, events: str = "off",
+    ) -> AmiClient:
         try:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
         except (OSError, asyncio.TimeoutError) as exc:
@@ -51,7 +53,8 @@ class AmiClient:
             "ACTION: Login",
             f"Username: {user}",
             f"Secret: {password}",
-            "Events: off",
+            # Fork feature (exact key-ups): the key event listener logs in with "call".
+            f"Events: {events}",
         ])
         if "response: success" not in response.lower():
             await client.close()
@@ -92,6 +95,11 @@ class AmiClient:
             f"COMMAND: {which}",
             f"NODE: {node}",
         ])
+
+    # Fork feature (exact key-ups).
+    async def read(self, timeout: float) -> str:
+        """The next message, asked for or not (events): for the key event listener's session."""
+        return await self._read_message(timeout)
 
     def abort(self) -> None:
         """Drop the connection now, without a logoff or waiting."""

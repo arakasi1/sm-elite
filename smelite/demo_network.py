@@ -13,11 +13,15 @@ The repeaters' simulated AMI logins are read-only, so commands sent to them
 are refused the way a real read-only login refuses them. Link commands the hub
 accepts change a ``LiveLinks`` (one per Engine), so a Move shows on the page.
 Each node answers ``NodeStat`` with the TX time the script gives it (air time).
+Each repeater's session sends the key events its bursts make (exact key-ups),
+including a short tap that app_rpt's kerchunk filter keeps off the air.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
@@ -117,6 +121,8 @@ class Burst:
     ``rf``: the repeater's receiver keys, and the audio goes out on every link.
     ``link``: ``source`` (not simulated itself) talks into ``node``'s link.
     ``id``: the repeater transmits an ID or telemetry; nothing leaves it.
+    ``tap``: the repeater's receiver keys too briefly for app_rpt's kerchunk filter to pass it:
+    RX only, nothing transmitted (fork feature: exact key-ups).
     """
 
     start: float
@@ -143,6 +149,7 @@ LINKS = (
 TRAFFIC = (
     Burst(2, 5, "rf", RIDGE),
     Burst(10, 1.1, "rf", MESA),  # a kerchunk
+    Burst(20, 0.05, "tap", RIDGE),  # a tap the kerchunk filter drops: only key events see it
     Burst(15, 8, "link", HUB, OUTSIDE),
     Burst(23, 2.5, "link", PARTNER_HUB, PARTNER_STATION),  # reaches the hub only while the partner hub is joined
     Burst(26, 3, "id", CANYON),
@@ -231,6 +238,9 @@ def _spread(burst: Burst, at: float, live: LiveLinks | None = None) -> _Effect:
     """What one burst keys across the network, with the links up at ``at``."""
     effect = _Effect(set(), set(), set(), set())
     links = [link for link in links_at(at, live) if link.established(at)]
+    if burst.kind == "tap":
+        effect.rx.add(burst.node)
+        return effect
     if burst.kind == "id":
         effect.tx.add(burst.node)
         effect.telemetry.add(burst.node)
@@ -332,6 +342,74 @@ def snapshot(node: str, now: float, links: LiveLinks | None = None) -> dict[str,
         "online": True,
         "error": None,
     }
+
+
+# Fork feature (exact key-ups): the key events the script's bursts send. TX drops after the courtesy tone and tail.
+TX_TAIL = 0.9
+
+
+def key_events(nodes: set[str] | frozenset[str], after: float, until: float) -> list[tuple[float, str, str, int]]:
+    """The key events ``nodes`` send in (``after``, ``until``], as (time, node, event, value), in order."""
+    found = []
+    base = after - after % TRAFFIC_CYCLE
+    while base <= until:
+        for burst in TRAFFIC:
+            if burst.node not in nodes or burst.kind == "link":
+                continue
+            start, end = base + burst.start, base + burst.start + burst.seconds
+            if burst.kind in ("rf", "tap"):
+                found += [(start, burst.node, "RPT_RXKEYED", 1), (end, burst.node, "RPT_RXKEYED", 0)]
+            if burst.kind == "rf":
+                found += [(start, burst.node, "RPT_TXKEYED", 1), (end + TX_TAIL, burst.node, "RPT_TXKEYED", 0)]
+            if burst.kind == "id":
+                found += [(start, burst.node, "RPT_TXKEYED", 1), (end, burst.node, "RPT_TXKEYED", 0)]
+        base += TRAFFIC_CYCLE
+    return sorted(event for event in found if after < event[0] <= until)
+
+
+def event_frame(node: str, event: str, value: int) -> str:
+    """An event as app_rpt sends it to a login with ``read = call``."""
+    return (f"Event: {event}\r\nPrivilege: call,all\r\nNode: {node}\r\nChannel: Radio/usb_{node}\r\n"
+            f"EventValue: {value}\r\n\r\n")
+
+
+class EventSession:
+    """A repeater's demo AMI session with events on: the script's key events, sent as they happen."""
+
+    def __init__(self, nodes: list[str]) -> None:
+        self.nodes = frozenset(nodes) & READ_ONLY
+        self.after = time.time()
+        self.queue: deque[tuple[float, str, str, int]] = deque()
+        self.pong = False
+
+    async def read(self, timeout: float) -> str:
+        """The next event as it happens, a Pong after a ping, or TimeoutError after ``timeout`` of quiet."""
+        if self.pong:
+            self.pong = False
+            return "Response: Success\r\nPing: Pong\r\n\r\n"
+        if not self.queue:
+            until = self.after + timeout
+            self.queue.extend(key_events(self.nodes, self.after, until))
+            self.after = until
+            if not self.queue:
+                await asyncio.sleep(max(0.0, until - time.time()))
+                raise TimeoutError
+        when, node, event, value = self.queue.popleft()
+        await asyncio.sleep(max(0.0, when - time.time()))
+        return event_frame(node, event, value)
+
+    async def ping(self) -> None:
+        """Answer on the next read, as Asterisk does."""
+        self.pong = True
+
+    def close(self) -> None:
+        """Log off: nothing more is sent."""
+        self.queue.clear()
+
+
+async def connect_events(_login: dict[str, Any], nodes: list[str]) -> EventSession:
+    """Log in to the demo's repeaters with events on."""
+    return EventSession(nodes)
 
 
 # When the demo's app_rpt "started", for TxTimeSinceSystemInitialization: fixed, so it never drops.
