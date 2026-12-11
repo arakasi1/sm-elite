@@ -1768,7 +1768,14 @@ async def command(request: web.Request) -> web.Response:
         current = engine.hub.snapshots.get(local) or {}
         if current.get("conns"):
             drop = action_command("disconnect_all", local)
-            await engine.run_command(drop, local)
+            refusal = (await engine.run_command(drop, local)).strip()
+            # Fork fix (arakasi1/sm-elite#54): linking anyway would stack the new link on the old ones.
+            if refusal.startswith("Error: "):
+                extra = "permanent" if body.get("permanent") else ""
+                _log(request, _command_label(body), node=local, target=target or "",
+                     detail=" · ".join(filter(None, [extra, drop, refusal.splitlines()[0]])), result=FAILED)
+                detail = f"{refusal}\nDisconnect all was refused, so the old links are still up and {target} was not linked."
+                return web.json_response({"ok": True, "command": built, "detail": detail[:4000]})
             _log(request, "disconnect all", node=local, detail=f"before {action.replace('_', ' ')} {target}")
             await asyncio.sleep(0.5)
     detail = await engine.run_command(built, local)

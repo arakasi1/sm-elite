@@ -1165,14 +1165,22 @@ class Engine:
 
         raw = await self.pool.call(cfg.ami(), send)
         lines = []
+        messages = []
         for line in raw.replace("\r", "").split("\n"):
             line = line.strip()
-            if not line or line.lower().startswith(("response:", "actionid:", "privilege:", "message:")):
+            if line.lower().startswith("message:"):
+                message = line.split(":", 1)[1].strip()
+                # The Command action's header for its output, even an empty one: not a reason.
+                if message.lower() != "command output follows":
+                    messages.append(message)
+                continue
+            if not line or line.lower().startswith(("response:", "actionid:", "privilege:")):
                 continue
             if line.lower().startswith("output:"):
                 line = line.split(":", 1)[1].strip()
             lines.append(line)
         text = "\n".join(lines).strip()
         if "response: error" in raw.lower():
-            return "Error: " + (text or "command was rejected")
+            # Fork fix (arakasi1/sm-elite#54): a refusal with no output gives its reason in Message:.
+            return "Error: " + (text or "\n".join(filter(None, messages)) or "command was rejected")
         return text or "OK"
