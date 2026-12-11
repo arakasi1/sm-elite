@@ -45,6 +45,9 @@ COMMANDS = {"usbradio": "radio tune menu-support Y", "simpleusb": "susb tune men
 INTERVAL = 0.2
 # A request waits at most this long; the driver answers at once.
 TIMEOUT = 1.0
+# Readings from a key-up's first second aren't shown: the driver's window still holds the squelch noise
+# from before the carrier came up, which reads hot with a peak near 0 dBFS (seen live on a usbradio repeater).
+SETTLE = 1.0
 # With no poll reporting RX keyed for this long, the meter stops by itself.
 STALE = 3.0
 # How long a node that answered without the line, or didn't answer, is left alone.
@@ -148,6 +151,7 @@ class RxMeter:
     async def _run(self, node: str, login: dict[str, Any] | None, command: str) -> None:
         shown = False
         cancelled = False
+        began = self.clock()
         try:
             while self._wanted(node):
                 started = self.clock()
@@ -167,8 +171,9 @@ class RxMeter:
                 if node in self._refused:
                     self._refused.discard(node)
                     log.info("RX meter: %s answers %r again", node, command)
-                await self.publish(node, level.payload())
-                shown = True
+                if self.clock() - began >= SETTLE:
+                    await self.publish(node, level.payload())
+                    shown = True
                 await self.sleep(max(0.0, INTERVAL - (self.clock() - started)))
         except asyncio.CancelledError:
             # Only close() cancels, and the pages are going too: no clear to send.

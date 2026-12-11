@@ -16,7 +16,7 @@ from smelite import demo_network
 from smelite.ami import AmiError
 from smelite.config import RX_METER_DRIVERS, Settings, load_settings
 from smelite.monitor import Engine, Hub
-from smelite.rxmeter import COMMANDS, INTERVAL, REFUSED_RETRY, STALE, RxLevel, RxMeter, parse_rx_stats
+from smelite.rxmeter import COMMANDS, INTERVAL, REFUSED_RETRY, SETTLE, STALE, RxLevel, RxMeter, parse_rx_stats
 
 # The line as chan_usbradio prints it (res_usbradio.c ast_radio_print_audio_stats), and as the gate passes it on.
 TICKET_LINE = "RxAudioStats: Pk  -2.1  Avg Pwr -32  Min -60  Max -12  dBFS  ClipCnt 0"
@@ -157,6 +157,28 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.asked), asked)
         self.assertNotIn("1990", self.meter.running)
 
+    async def test_the_first_second_of_a_key_up_is_not_shown(self):
+        # The driver's figures cover the last second, so at first they hold the noise from before the key-up.
+        start = self.clock.now
+        published_at = []
+
+        async def publish(node, level):
+            published_at.append(self.clock.now - start)
+        self.meter.publish = publish
+        self.keyed()
+        await self.settle(40)
+        self.assertGreater(len(self.asked), 3)
+        self.assertTrue(published_at)
+        self.assertGreaterEqual(min(published_at), SETTLE)
+
+    async def test_a_key_up_shorter_than_a_second_shows_nothing(self):
+        self.keyed()
+        await self.settle(4)
+        self.keyed(on=False)
+        await self.settle()
+        self.assertTrue(self.asked)
+        self.assertEqual(self.published, [])
+
     async def test_paces_requests_to_the_interval_with_one_in_flight(self):
         self.keyed()
         await self.settle(6)
@@ -186,7 +208,11 @@ class MeterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_refusal_mid_key_up_clears_the_tile(self):
         self.keyed()
-        await self.settle(4)
+        for _ in range(100):  # Until the first reading past SETTLE is shown.
+            if self.published:
+                break
+            await self.settle(1)
+        self.assertTrue(self.published)
         self.replies["1990"] = UNKNOWN_COMMAND
         await self.settle()
         self.assertEqual(self.published[-1], ("1990", None))
