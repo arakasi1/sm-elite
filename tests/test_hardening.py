@@ -18,7 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from smelite import ami
 from smelite.admin import tail_lines
 from smelite.auth import AuthStore, User
-from smelite.server import SECURITY_HEADERS, _recent_failures, command, guard, headers, websocket
+from smelite.server import SECURITY_HEADERS, _recent_failures, command, guard, headers, health, websocket
 
 STATUS_SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "ast_node_status_update.py"
 
@@ -881,3 +881,42 @@ class ScheduleLoopTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HealthHostFactsTests(AioHTTPTestCase):
+    """GET /api/health: with public = none, someone who isn't logged in gets no host facts."""
+
+    public = "none"
+
+    async def get_application(self):
+        settings = SimpleNamespace(public=self.public, demo=True)
+        engine = SimpleNamespace(
+            settings=settings,
+            auth=SimpleNamespace(user_for_token=lambda token: User("op", "viewer", None) if token == "good" else None),
+            hub=SimpleNamespace(wanted=lambda: {"1990"}),
+        )
+        app = web.Application(middlewares=[headers, guard])
+        app["engine"] = engine
+        app.router.add_get("/api/health", health)
+        return app
+
+    async def reply(self, cookie=None):
+        sent = {"Cookie": f"smelite={cookie}"} if cookie else {}
+        response = await self.client.get("/api/health", headers=sent)
+        self.assertEqual(response.status, 200)
+        return await response.json()
+
+    async def test_none_hides_host_from_anonymous_and_keeps_the_rest(self):
+        reply = await self.reply()
+        self.assertNotIn("host", reply)
+        self.assertEqual((reply["ok"], reply["demo"], reply["watching"]), (True, True, ["1990"]))
+
+    async def test_none_gives_host_to_a_logged_in_user(self):
+        self.assertIn("host", await self.reply("good"))
+
+
+class HealthHostFactsReadTests(HealthHostFactsTests):
+    public = "read"
+
+    async def test_none_hides_host_from_anonymous_and_keeps_the_rest(self):
+        self.assertIn("host", await self.reply())

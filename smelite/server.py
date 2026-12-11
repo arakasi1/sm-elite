@@ -532,12 +532,15 @@ def _host_facts() -> dict:
 
 async def health(request: web.Request) -> web.Response:
     engine: Engine = request.app["engine"]
-    return web.json_response({
+    reply = {
         "ok": True,
         "demo": engine.settings.demo,
         "watching": sorted(engine.hub.wanted()),
-        "host": _host_facts(),
-    })
+    }
+    # Fork fix (public none): the login screen needs ok/demo/watching, not the machine's vitals.
+    if engine.settings.public != "none" or request["user"] is not None:
+        reply["host"] = _host_facts()
+    return web.json_response(reply)
 
 
 FAILURE_WINDOW = 300

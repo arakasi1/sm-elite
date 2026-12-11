@@ -1675,7 +1675,13 @@ async function refreshHealth() {
   const pill = $("health");
   try {
     const health = await api("/api/health");
-    const host = health.host || {};
+    // Fork fix (public none): a reply without host (not logged in, or stripped by the site) shows no pill.
+    $("health-menu").hidden = !health.host;
+    if (!health.host) {
+      renderHealthDetail([]);
+      return;
+    }
+    const host = health.host;
     const bits = [];
     if (health.demo) bits.push("demo");
     if (host.temp_c !== undefined && host.temp_c !== null) bits.push(healthTempLabel(host.temp_c));
@@ -1688,6 +1694,7 @@ async function refreshHealth() {
     pill.className = `pill ${(host.levels || {}).level || "ok"}`;
     renderHealthDetail(rows);
   } catch {
+    $("health-menu").hidden = false;
     pill.textContent = "offline";
     pill.title = "";
     pill.className = "pill";
