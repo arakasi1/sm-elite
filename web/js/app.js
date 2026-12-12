@@ -480,18 +480,27 @@ function nodeName(id) {
   return label ? `${label} · ${id}` : String(id);
 }
 
+// Fork feature (site tag): a partner's operator tag, or the site's own tag on our hubs and repeaters.
+function nodeTag(id) {
+  const node = networkNode(id);
+  return node?.operator || node?.site_tag || "";
+}
+
 // The label first and strong, then the operator tag, then the rest (number, node database text) quieter.
 function labelled(id, rest = "") {
   const label = nodeLabel(id);
   if (!label) return [rest];
   const parts = [document.createElement("strong")];
   parts[0].textContent = label;
-  const operatorTag = networkNode(id)?.operator;
+  const operatorTag = nodeTag(id); // Fork feature (site tag)
   if (operatorTag) {
     const tag = document.createElement("span");
     tag.className = "op-tag";
     tag.textContent = operatorTag;
-    tag.title = `${networkNode(id)?.role === "hub" ? "Hub" : "Repeater"} run by ${operatorTag}`;
+    // Fork feature (site tag): the site's own tag is its own tooltip; "run by" is for partners.
+    tag.title = networkNode(id)?.operator
+      ? `${networkNode(id)?.role === "hub" ? "Hub" : "Repeater"} run by ${operatorTag}`
+      : operatorTag;
     parts.push(" ", tag);
   }
   const quiet = document.createElement("span");
@@ -1381,7 +1390,7 @@ function heardOriginCells(entry) {
       const strong = document.createElement("strong");
       strong.textContent = label;
       from.append(strong);
-      const operatorTag = networkNode(entry.node)?.operator;
+      const operatorTag = nodeTag(entry.node); // Fork feature (site tag)
       if (operatorTag) {
         const tag = document.createElement("span");
         tag.className = "op-tag";

@@ -439,6 +439,9 @@ async def bootstrap(request: web.Request) -> web.Response:
             nodes.append({"id": extra, "system": node.system, "voters": [], "extras": []})
     for item in nodes:
         item.update(asdict(settings.node_info(item["id"])))
+        # Fork feature (site tag): our own hubs and repeaters (a role, no operator tag) carry the site's tag.
+        if settings.site_tag and item["role"] and not item["operator"]:
+            item["site_tag"] = settings.site_tag
     nodes.sort(key=lambda item: settings.display_key(item["id"]))
     # Fork feature (public limited): with limited, someone who isn't logged in gets no operator tags or setup facts.
     return web.json_response(limited_view.trim_bootstrap(request, {

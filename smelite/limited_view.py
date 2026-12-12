@@ -18,7 +18,9 @@ Link classes (``class``: Club, Partner, Linked, Member or Visitor, from
 ``link_class``) on the socket's snapshots and in Last heard show how the
 network is used, so
 ``limited`` sends them to everyone too (arakasi1/sm-elite#72). Membership isn't
-a login. A Partner class names no group: operator tags stay trimmed.
+a login. A Partner class names no group: operator tags stay trimmed. The site
+tag (``[site] site_tag`` on our own hubs and repeaters) names the site that
+publishes the page, like its title, so ``limited`` keeps it (arakasi1/sm-elite#78).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
@@ -75,7 +77,7 @@ def trim_bootstrap(request: web.Request, reply: dict[str, Any]) -> dict[str, Any
     reply["sessions"] = False
     reply["favorites"] = []
     for node in reply["nodes"]:
-        node.pop("operator", None)
+        node.pop("operator", None)  # a node's site_tag stays: it names this site, not a partner
     return reply
 
 

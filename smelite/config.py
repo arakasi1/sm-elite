@@ -100,6 +100,8 @@ class Settings:
     callsign: str = ""
     location: str = ""
     welcome: str = ""
+    # Fork feature (site tag): shown on our own hubs and repeaters like a partner's operator tag; display only.
+    site_tag: str = ""
     # Fork feature (site stylesheet): served after the app's CSS when the file exists.
     stylesheet: Path = Path("config/custom.css")
     nodes_file: Path = Path("config/nodes.ini")
@@ -363,6 +365,7 @@ def load_settings(path: Path) -> Settings:
     settings.callsign = site.get("callsign", "").strip()
     settings.location = site.get("location", "").strip()
     settings.welcome = site.get("welcome", "").strip()
+    settings.site_tag = site.get("site_tag", "").strip()  # Fork feature (site tag)
     # Fork feature (site stylesheet).
     settings.stylesheet = resolve(site.get("stylesheet", "").strip() or "custom.css")
 

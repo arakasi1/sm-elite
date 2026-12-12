@@ -31,6 +31,7 @@ An unknown value falls back to `read`.
 | Host-health pill (load, temperature, disk, uptime) | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ |
 | [Repeater health dots](fork-features.md#health-dot-on-repeater-tiles) (each repeater's own figures) | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ |
 | Operator tags on nodes | ✗ | ✓ | ✗ | ✓ | ✓ | ✓ |
+| [Site tag](fork-features.md#site-tag) on your own nodes | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Root-helper flag, setup state and setup-code path | ✓ (for the first-run setup) | ✓ | ✗ | ✓ | ✓ | ✓ |
 | Command templates (`commands.ini`) | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ |
 | Control bar, manager verbs, Find a node, Favorites panel, Schedule, Announce | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ |

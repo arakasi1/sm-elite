@@ -11,6 +11,9 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **Operator** (of a repeater or hub)
 : The group that owns a third-party node, such as ZDL. Set with `operator =` on a hub or repeater; shown as a tag. Not to be confused with SM-Elite's *operator* login role.
 
+**Site tag**
+: A short tag for the site's own hubs and repeaters (those with a role and no operator tag), set with `site_tag =` in `[site]` and shown where a partner's operator tag would be. Display only: a node with it is still Club and never a partner.
+
 **Partner**
 : A group with an operator tag on its nodes. It joins the club hub through its own hub, which its repeater sits in (ADR 0004). A session whose far end is any of its nodes is class Partner.
 

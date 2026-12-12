@@ -201,7 +201,7 @@ This is a general fix, so it applies to every site (see [ADR 0003](adr/0003-fork
 
 A third `[server] public` value for a dashboard open to the internet. With `public = limited`, someone who isn't logged in sees the live network and its activity (node cards, links, who's keyed, the network strip, Last heard, today's counters and the Stats page), and the server leaves out what is about running the site and its records:
 
-- **Startup data** without each node's operator tag, the root-helper flag, the setup state and the setup-code path.
+- **Startup data** without each node's operator tag, the root-helper flag, the setup state and the setup-code path. The [site tag](#site-tag) stays: it names the site publishing the page, like its title.
 - **The health check** with its "ok" answer and no host facts, so the page shows no health pill. The live connection sends no [repeater health dots](#health-dot-on-repeater-tiles) either.
 - **Connection history and favorites** refused with "login required" (the history list and its CSV, the favorites files and the favorites "watch" call). The startup data reports connection history as off and lists no favorites files, so the page shows no **Connections** button, and the live connection sends no favorites activity, on connect or later.
 
@@ -266,3 +266,13 @@ Every link on a site with node roles gets a class from its far end and its direc
 - **Hub demo:** Event 1 has dialed out to an outside net (1983), so it shows Linked; the hub's outside node on its allowlist is a Member, and its listening post a Visitor. The stock demo has no roles, so it shows no tags.
 
 See [Connection history](connection-history.md#class) for the rule in full.
+
+## Site tag
+
+A partner's nodes carry its `operator` tag ("VRA"), while the site's own carried none, so the page read as if only the partner had a name. `site_tag` in `[site]` gives the site's own hubs and repeaters a tag of their own, such as a club's initials.
+
+- **Where it shows:** every node with a `role` and no `operator` carries the tag after its label, wherever a partner's operator tag shows: repeater tiles, hub cards, hub rows, node cards, connection rows, the Move and Add picker's list of your own nodes, and Last heard's RF rows. A hub row shows it beside the link's class tag (Club).
+- **Display only:** it changes no class, partner rule or permission. A node with the site tag is still Club, is never a partner, and the manager verbs treat it as before.
+- **Who sees it:** everyone who sees the page, including people who aren't logged in under `public = limited`, which still leaves out partners' operator tags.
+- **Turn it on:** `site_tag = <text>` in `[site]`, on a site with node roles. Without it, or on a site with no roles, nothing changes.
+- **Hub demo:** the demo's own nodes carry the made-up tag `HDC`, the partner's `VRA`.

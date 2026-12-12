@@ -478,6 +478,25 @@ class LinkClassTests(SiteApp, AioHTTPTestCase):
         self.assertEqual([node["id"] for node in startup["nodes"] if "operator" in node], [])
 
 
+class SiteTagTests(SiteApp, AioHTTPTestCase):
+    """The site tag (arakasi1/sm-elite#78) names the site that publishes the page: limited sends it to everyone,
+    while a partner's operator tag stays trimmed."""
+
+    def settings(self):
+        settings = load_settings(HUB_DEMO)
+        settings.site_tag = "HDC"
+        return settings
+
+    async def test_not_logged_in_gets_the_site_tag_on_our_nodes_with_limited_and_no_operator_tags(self):
+        _, limited = await self.ask("/api/bootstrap", "limited")
+        _, read = await self.ask("/api/bootstrap", "read")
+        tags = {node["id"]: node.get("site_tag") for node in limited["nodes"]}
+        self.assertEqual(tags, {node["id"]: node.get("site_tag") for node in read["nodes"]})
+        self.assertEqual(tags, {"1993": "HDC", "1994": "HDC", "1995": "HDC", "1990": "HDC", "1991": "HDC",
+                                "1992": "HDC", "1996": None, PARTNER_HUB: None})
+        self.assertEqual([node["id"] for node in limited["nodes"] if "operator" in node], [])
+
+
 class SocketCapApp(SiteApp):
     """Live connections through the real app, each arriving from the trusted local proxy for a forwarded-for address."""
 

@@ -5,7 +5,7 @@
 | Section | Keys |
 | --- | --- |
 | `[server]` | `listen` (comma-separated), `port`, `public` (`read` lets anyone watch, `limited` lets anyone watch the network but not what's about running the site, and caps someone who isn't logged in at 10 live connections per client address (behind a trusted proxy, the client's own address, not the proxy's; an IPv6 client counts per /64; the next is refused with HTTP 429), `none` requires a login; anything else means `read`; see [Who sees what](users.md#who-sees-what)), `data_dir`, `demo`, `trusted_proxies` |
-| `[site]` | `title`, `callsign`, `location`, `welcome`, `stylesheet` (the [site stylesheet](themes.md#site-stylesheet-and-fonts); default `custom.css` beside `smelite.ini`, so `/etc/sm-elite/custom.css`) |
+| `[site]` | `title`, `callsign`, `location`, `welcome`, `site_tag` (a short tag such as a club's initials, shown on your own hubs and repeaters like a partner's `operator` tag; [below](#node-roles-labels-and-operators)), `stylesheet` (the [site stylesheet](themes.md#site-stylesheet-and-fonts); default `custom.css` beside `smelite.ini`, so `/etc/sm-elite/custom.css`) |
 | `[nodes]` | `file`: AMI logins in Allmon3 / supermon-ng stanza format (`host`, `port`, `user`, `pass` or `passwd`, `voters`, `multinodes`), plus `role`, `label`, `operator`, `exclusive`, `control`, `key_events` and `rx_meter` ([below](#node-roles-labels-and-operators)) |
 | `[favorites]` | `directory` holding Supermon-style `favorites.ini` files |
 | `[commands]` | `file` with the command templates for the More commands menu |
@@ -40,6 +40,7 @@ Once any node has a role:
 - The main column becomes a [repeater strip and hub cards](fork-features.md#repeater-strip-and-hub-cards): a tile per repeater with RX and TX lamps, then a card per hub with its repeaters and outside connections. A repeater's full card shows only while something about it is unusual; nodes with no role keep their cards.
 - While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
 - Repeaters are polled every 0.4 s whatever their `pollinterval`. Their local key-ups come from [key events](fork-features.md#exact-key-ups-from-key-events), and polls fill in while those aren't coming. Nodes are polled in one cycle, so the other nodes go at 0.4 s too.
+- With `site_tag` set in `[site]`, every node with a role and no `operator` shows that tag after its label, wherever a partner's operator tag shows ([site tag](fork-features.md#site-tag)). It is only a label: the nodes stay your own (class Club) and don't become partners.
 - Last heard reads by origin, with a **Via** column: "Ridge Hill RF · in Hub" (see [Last heard](last-heard.md)).
 - Operators and admins get Move, Add, ✕ (remove) and Disconnect on the tiles and hub cards, with Undo ([manager verbs](fork-features.md#manager-verbs-move-add-remove-disconnect-undo)).
 
