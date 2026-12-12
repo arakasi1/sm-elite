@@ -9,6 +9,10 @@ can't tell who talked, so a QSO says that a conversation happened, not who
 was in it. A repeater took part in a QSO when an over in it came from the
 repeater's own receiver. A QSO's length runs from the start of its first
 transmission to the end of its last; each hub keeps the total and the longest.
+
+Each QSO's length is also kept on its own, for the hub and each repeater that
+took part, so a net (a QSO of at least ``net_minutes``) is told from the other
+QSOs when the totals are read, by whatever ``net_minutes`` is then.
 """
 
 from __future__ import annotations
@@ -19,10 +23,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 QSO_QUIET = 300.0
+# A QSO lasting at least this long is a net (``[history] net_minutes``).
+NET_MINUTES = 30.0
 # Overs a stretch needs to be a QSO: one over and silence is a call nobody answered.
 QSO_OVERS = 2
 
 Amounts = dict[tuple[str, str, str], float]
+# Each QSO's length so far, by (day, hub, opened, node): the hub's own and each repeater's that took part.
+Lengths = dict[tuple[str, str, float, str], float]
 
 
 @dataclass
@@ -32,6 +40,8 @@ class Stretch:
     day: str
     started: float
     ended: float
+    # The start of the transmission that opened it: names the QSO, while ``started`` can still move earlier.
+    opened: float = 0.0
     overs: int = 0
     # Repeaters with an over in it.
     repeaters: set[str] = field(default_factory=set)
@@ -54,14 +64,16 @@ class QsoCounter:
         self.day = day
         self.open: dict[str, Stretch] = {}
 
-    def add(self, done: Iterable[Mapping[str, Any]]) -> tuple[Amounts, Amounts]:
+    def add(self, done: Iterable[Mapping[str, Any]]) -> tuple[Amounts, Amounts, Lengths]:
         """Take transmissions that just finished (``network.transmissions`` items).
 
-        Returns the (day, node, metric) amounts they add, and each hub's
-        longest QSO so far per day, which only ever grows.
+        Returns the (day, node, metric) amounts they add, each hub's longest
+        QSO so far per day, and the lengths of the QSOs they added to; the last
+        two only ever grow.
         """
         amounts: Amounts = defaultdict(float)
         longest: Amounts = {}
+        lengths: Lengths = {}
         for item in sorted(done, key=lambda item: float(item["started"])):
             start = float(item["started"])
             end = float(item["ended"]) if item.get("ended") is not None else start + float(item.get("seconds") or 0)
@@ -72,7 +84,7 @@ class QsoCounter:
                     continue
                 stretch = self.open.get(hub)
                 if stretch is None or start - stretch.ended >= self.quiet:
-                    stretch = self.open[hub] = Stretch(self.day(start), start, end)
+                    stretch = self.open[hub] = Stretch(self.day(start), start, end, opened=start)
                 stretch.started = min(stretch.started, start)
                 stretch.ended = max(stretch.ended, end)
                 if stretch.closed:
@@ -85,7 +97,9 @@ class QsoCounter:
                     stretch.seconds = length
                     key = (stretch.day, hub, "qso_longest_seconds")
                     longest[key] = max(longest.get(key, 0.0), length)
-        return amounts, longest
+                    for node in (hub, *stretch.repeaters):
+                        lengths[(stretch.day, hub, stretch.opened, node)] = length
+        return amounts, longest, lengths
 
     def close_before(self, day: str) -> None:
         """Stop counting stretches that started before ``day``; traffic going on from them is still theirs."""

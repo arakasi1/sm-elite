@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import AioHTTPTestCase
@@ -19,6 +20,7 @@ from smelite.monitor import Engine
 from smelite.server import bootstrap, forwarded, guard, headers, health, heard, websocket
 from smelite.server import favorites_get, favorites_watch, sessions_csv, sessions_list
 from smelite.sessions import SessionStore
+from smelite.statspage import stats_page
 from smelite.totals import TotalsStore
 
 HUB_DEMO = Path(__file__).resolve().parent.parent / "config" / "hub-demo" / "smelite.ini"
@@ -431,6 +433,50 @@ class OnAirTests(SiteApp, AioHTTPTestCase):
         while (message := await socket.receive_json(timeout=5))["type"] != "today":
             pass
         self.assertEqual(message["data"]["nodes"][self.REPEATER]["tx_seconds"], 52.5)
+        await socket.close()
+
+
+class NetsTests(SiteApp, AioHTTPTestCase):
+    """Nets (arakasi1/sm-elite#71) are counts like QSOs: limited sends them to everyone, on the socket and the Stats page."""
+
+    HUB, RIDGE = "1993", "1990"
+
+    async def get_application(self):
+        app = await super().get_application()
+        self.totals = TotalsStore(Path(self.tmp.name) / "totals.db")
+        self.engine.settings.timezone = "UTC"
+        self.engine.settings.net_minutes = 30.0  # the default; the hub demo sets less
+        self.engine.daily = self.engine._daily(self.totals)
+        app.router.add_get("/api/stats", stats_page)
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.totals.close()
+
+    async def test_not_logged_in_gets_the_nets_with_limited(self):
+        # Midday UTC, the totals' zone here; the hub demo's QSOs end after 15 s of quiet.
+        now = (time.time() // 86400) * 86400 + 12 * 3600
+        start = now - 41 * 60
+        overs = [Keyup(node=self.RIDGE, source="local", desc="", started=start + offset, ended=start + offset + 5).as_dict()
+                 for offset in range(0, 40 * 60, 10)]
+        self.engine.daily.count([], [{**item, "hubs": [self.HUB], "kerchunk": False} for item in overs])
+        await self.engine._publish_today(now)
+        with mock.patch("time.time", return_value=now):
+            status, reply = await self.ask("/api/stats?period=day", "limited")
+        self.assertEqual(status, 200, reply)
+        self.assertEqual((reply["current"]["total"][self.HUB]["nets"], reply["net_minutes"]), (1, 30))
+        self.assertEqual(reply["current"]["total"][self.RIDGE]["nets"], 1)
+        with mock.patch("time.time", return_value=now):
+            _, startup = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual((startup["today"]["nodes"][self.HUB]["nets"], startup["today"]["net_minutes"]), (1, 30))
+        socket = await self.client.ws_connect("/ws")
+        await socket.send_json({"action": "subscribe", "nodes": [self.HUB]})
+        while (message := await socket.receive_json(timeout=5))["type"] != "today":
+            pass
+        self.assertEqual(message["data"]["nodes"][self.HUB]["nets"], 1)
+        self.assertEqual(message["data"]["net_minutes"], 30)
         await socket.close()
 
 

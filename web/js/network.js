@@ -452,7 +452,7 @@ function renderHubRow(card, hub, conn) {
 
 // ---- Today's counters (fork feature: daily totals) ----
 
-// The websocket's today message: {day, qso_quiet_seconds, nodes: {id: {keyups, kerchunks, talk_seconds, ...}}}.
+// The websocket's today message: {day, qso_quiet_seconds, net_minutes, nodes: {id: {keyups, kerchunks, talk_seconds, ...}}}.
 function onToday(today) {
   networkLive.today = today;
   for (const tile of $("strip").querySelectorAll(".tile")) paintTileCounts(tile);
@@ -482,8 +482,11 @@ function paintHubCounts(card) {
   line.hidden = !counts || counts.transmissions === undefined;
   if (line.hidden) return;
   const heard = overs(counts.transmissions, counts.transmission_kerchunks);
-  line.textContent = `Today ${plural(counts.qsos, "QSO")} · ${plural(heard, "over")} · ${talkClock(counts.transmission_seconds)} talk`;
-  line.title = `Since midnight: QSOs, the overs this hub heard directly, and how long its transmissions lasted. ${qsoNote(networkLive.today.qso_quiet_seconds)}.`;
+  // Fork feature (nets): long QSOs count apart, as nets, shown once there is one.
+  const nets = Number(counts.nets) || 0;
+  const netPart = nets ? ` · ${plural(nets, "net")}` : "";
+  line.textContent = `Today ${plural(counts.qsos, "QSO")}${netPart} · ${plural(heard, "over")} · ${talkClock(counts.transmission_seconds)} talk`;
+  line.title = `Since midnight: QSOs, the overs this hub heard directly, and how long its transmissions lasted. ${qsoNote(networkLive.today.qso_quiet_seconds)}. ${netNote(networkLive.today.net_minutes)}.`;
 }
 
 // Overs are the key-ups that aren't kerchunks: a repeater's receiver key-ups less its kerchunks, or a hub's
@@ -497,6 +500,13 @@ function qsoNote(quiet) {
   const seconds = Math.round(Number(quiet));
   const span = seconds % 60 ? plural(seconds, "second") : plural(seconds / 60, "minute");
   return `A QSO is a stretch of traffic between ${span} of quiet, holding at least two overs`;
+}
+
+// Fork feature (nets): what a net is, with the site's net_minutes (sent wherever there are hubs).
+function netNote(minutes) {
+  const value = Number(minutes);
+  const span = value >= 1 && Number.isInteger(value) ? plural(value, "minute") : plural(Math.round(value * 60), "second");
+  return `A QSO lasting ${span} or more is a net, counted apart from the QSOs`;
 }
 
 function plural(count, noun) {

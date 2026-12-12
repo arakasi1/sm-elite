@@ -415,6 +415,8 @@ class Engine:
             air_nodes=list(self.network.repeaters),
             # Fork feature (QSOs).
             qso_quiet=self.settings.qso_quiet_seconds,
+            # Fork feature (nets).
+            net_minutes=self.settings.net_minutes,
         )
 
     async def start(self) -> None:

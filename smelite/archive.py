@@ -1018,9 +1018,27 @@ class RenamedSessions(Renamed):
         super().move(db, table, old, new)
 
 
+@dataclass(frozen=True)
+class RenamedLengths(Renamed):
+    """QSO lengths (fork feature: nets): a QSO both numbers hold is one QSO, so a merge keeps one row of it, the longer."""
+
+    def move(self, db: sqlite3.Connection, table: str, old: str, new: str) -> None:
+        picked = ", ".join("?" if column == self.column else column for column in ("day", "hub", "opened", "node"))
+        db.execute(
+            f"INSERT INTO {table} (day, hub, opened, node, seconds) SELECT {picked}, seconds FROM {table}"
+            f" WHERE {self.column} = ?"
+            " ON CONFLICT (hub, opened, node) DO UPDATE SET seconds = MAX(seconds, excluded.seconds)",
+            (new, old),
+        )
+        db.execute(f"DELETE FROM {table} WHERE {self.column} = ?", (old,))
+
+
 # Every store of history kept per node number, both ends where a row has two: the node and the far end.
 RENAMED = (
     RenamedDaily(TOTALS_DB, "daily", "node", "Daily totals", "value", "on {node}"),
+    RenamedLengths(TOTALS_DB, "qso_lengths", "node", "Daily totals", "QSO length", "on {node}"),
+    RenamedLengths(TOTALS_DB, "qso_lengths", "hub", "Daily totals", "QSO length",
+                   "of QSOs on hub {node}, its repeaters' included"),
     Renamed(HISTORY_DB, "heard", "node", "Last heard", "key-up", "on {node}"),
     Renamed(HISTORY_DB, "heard", "source", "Last heard", "key-up", "from {node} heard on other nodes"),
     RenamedSessions(SESSIONS_DB, "sessions", "node", "Connection history", "session", "on {node}"),

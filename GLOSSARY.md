@@ -47,6 +47,9 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 **QSO**
 : A stretch of traffic on a hub with at least `qso_quiet_seconds` of quiet (5 minutes by default) on either side, holding at least two overs. A transmission that starts that long after the hub's previous one ended begins a new stretch; kerchunks keep a stretch going but aren't overs. One over and then quiet is a call nobody answered, not a QSO. Counted per hub, on the day it started. A repeater took part in a QSO when one of its overs is in it. On RF nobody can tell who talked, so a QSO says that a conversation happened, not who was in it.
 
+**Net**
+: A QSO lasting at least `net_minutes` (30 by default), from the start of its first transmission to the end of its last. Counted apart from the QSOs ("2 QSOs · 1 net"), on the hub and on each repeater that took part, so a three-hour net isn't read as one long conversation. Told apart when the counts are read, so a new `net_minutes` applies to past days too. An outside net a hub dials into is a Linked link, not a Net: its traffic counts as a Net only when a QSO of it runs that long.
+
 **Visitor**
 : The session class for everyone who dialed in and is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
 

@@ -5,9 +5,11 @@ node gets its own receiver's key-ups, kerchunks and talk time, and its
 transmitter's on-air time. With node roles, each hub also gets the
 transmissions it heard directly, their length, and how many outside nodes
 talked, and its QSOs (``qsos.py``), with each repeater counting the QSOs it
-took part in. A key-up belongs wholly to the day it started; transmitter time is
-counted as it happens. Days run midnight to midnight in ``[history] timezone``
-(blank: the system's zone).
+took part in. Nets are the QSOs lasting ``net_minutes`` or more: each QSO's
+length is kept in ``qso_lengths``, and the counts are split when read, by the
+setting at the time, so a change applies to past days too. A key-up belongs
+wholly to the day it started; transmitter time is counted as it happens. Days
+run midnight to midnight in ``[history] timezone`` (blank: the system's zone).
 
 Transmitter time (air time) is app_rpt's own ``TxTimeToday`` for the nodes in
 ``air_nodes`` that answer it (``observe_air``), and is measured from polls for
@@ -24,12 +26,12 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .airtime import Reading, TxCounters, counted
 from .network import ECHO_SLACK, is_kerchunk, transmissions
-from .qsos import QSO_QUIET, QsoCounter
+from .qsos import NET_MINUTES, QSO_QUIET, Lengths, QsoCounter
 from .store import SQLiteStore
 
 NODE_METRICS = ("keyups", "kerchunks", "talk_seconds", "tx_seconds")
@@ -37,12 +39,14 @@ HUB_METRICS = (
     "transmissions", "transmission_seconds", "outside_talkers",
     # QSOs: the kerchunks among the transmissions (overs are the rest), QSOs and their lengths.
     "transmission_kerchunks", "qsos", "qso_seconds", "qso_longest_seconds",
+    # Nets: worked out from qso_lengths as the counts are read, and left out of the QSO figures.
+    "nets", "net_seconds",
 )
-# QSOs a repeater took part in. Only with hubs, so sites without them see no new key.
-REPEATER_METRICS = ("qsos",)
+# QSOs and nets a repeater took part in. Only with hubs, so sites without them see no new key.
+REPEATER_METRICS = ("qsos", "nets")
 # Fork feature (connection history): sessions per class, on the node they're on, by the day they connected.
 SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_linked", "sessions_member", "sessions_visitor")
-COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", "transmission_kerchunks", "qsos", *SESSION_METRICS}
+COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", "transmission_kerchunks", "qsos", "nets", *SESSION_METRICS}
 # Distinct per day, so they can't be summed over days; ranges give the busiest day.
 PEAKS = {"outside_talkers"}
 # The longest of any day, under its own name.
@@ -94,6 +98,17 @@ _ADD = (
 )
 
 
+class DayNets(NamedTuple):
+    """One node's nets on one day, from the QSO lengths kept for it."""
+
+    day: str
+    node: str
+    nets: int
+    seconds: float
+    # The longest of its other QSOs, None without one.
+    longest: float | None
+
+
 class TotalsStore(SQLiteStore):
     # Backups from before air time have no airtime table; _init adds it after a restore.
     tables = ("daily",)
@@ -114,6 +129,16 @@ class TotalsStore(SQLiteStore):
                 since_start REAL NOT NULL,
                 read_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS qso_lengths (
+                day TEXT NOT NULL,
+                hub TEXT NOT NULL,
+                opened REAL NOT NULL,
+                node TEXT NOT NULL,
+                seconds REAL NOT NULL,
+                PRIMARY KEY (hub, opened, node)
+            );
+            -- Covers the nets' read (a range of days, grouped by day and node), which logged-out pages make.
+            CREATE INDEX IF NOT EXISTS qso_lengths_read ON qso_lengths (day, node, seconds);
             """
         )
         self._db.commit()
@@ -156,8 +181,22 @@ class TotalsStore(SQLiteStore):
         )
         self._db.commit()
 
-    def replace_day(self, day: str, values: Mapping[tuple[str, str], float], keep: Sequence[str] = ()) -> None:
-        """Replace one day's values, except the metrics in ``keep``."""
+    def raise_lengths(self, lengths: Lengths) -> None:
+        """Set QSOs' lengths, which only grow, keeping a longer stored one."""
+        self._put_lengths(lengths.items())
+        self._db.commit()
+
+    def _put_lengths(self, lengths: Iterable[tuple[tuple[str, str, float, str], float]]) -> None:
+        self._db.executemany(
+            "INSERT INTO qso_lengths (day, hub, opened, node, seconds) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (hub, opened, node) DO UPDATE SET seconds = MAX(seconds, excluded.seconds)",
+            [(*key, seconds) for key, seconds in lengths],
+        )
+
+    def replace_day(
+        self, day: str, values: Mapping[tuple[str, str], float], keep: Sequence[str] = (), lengths: Lengths | None = None,
+    ) -> None:
+        """Replace one day's values, except the metrics in ``keep``, and its QSOs' lengths."""
         marks = ",".join("?" for _ in keep) or "''"
         with self._db:
             self._db.execute(f"DELETE FROM daily WHERE day = ? AND metric NOT IN ({marks})", (day, *keep))
@@ -165,6 +204,25 @@ class TotalsStore(SQLiteStore):
                 "INSERT INTO daily (day, node, metric, value) VALUES (?, ?, ?, ?)",
                 [(day, node, metric, value) for (node, metric), value in values.items() if value and metric not in keep],
             )
+            self._db.execute("DELETE FROM qso_lengths WHERE day = ?", (day,))
+            self._put_lengths((key, seconds) for key, seconds in (lengths or {}).items() if key[0] == day)
+
+    def qso_lengths(self, first: str, last: str, net_seconds: float) -> list[DayNets]:
+        """Per (day, node) with QSO lengths kept, from ``first`` to ``last``: its nets and their total length.
+
+        Nets are the QSOs of ``net_seconds`` or more. One grouped pass over
+        ``qso_lengths_read``, which covers it; the rows read are the QSOs kept
+        for the days asked, which ``DailyTotals.range`` caps at
+        ``MAX_RANGE_DAYS`` and ``today`` at one day.
+        """
+        rows = self._db.execute(
+            "SELECT day, node, SUM(seconds >= :net) AS nets,"
+            " SUM(CASE WHEN seconds >= :net THEN seconds ELSE 0 END) AS net_seconds,"
+            " MAX(CASE WHEN seconds < :net THEN seconds END) AS longest"
+            " FROM qso_lengths WHERE day >= :first AND day <= :last GROUP BY day, node",
+            {"net": net_seconds, "first": first, "last": last},
+        )
+        return [DayNets(row["day"], row["node"], row["nets"], row["net_seconds"], row["longest"]) for row in rows]
 
     def first_days(self, metrics: Sequence[str]) -> dict[str, str]:
         """Each node's earliest day with a value for any of ``metrics`` (import-archive fills only the days before it)."""
@@ -202,6 +260,7 @@ class DailyTotals:
         repeaters: Sequence[str] | None = None,
         air_nodes: Sequence[str] = (),
         qso_quiet: float = QSO_QUIET,
+        net_minutes: float = NET_MINUTES,
     ):
         self.store = store
         self.watched = list(watched)
@@ -223,6 +282,7 @@ class DailyTotals:
         self._readings_forgotten: set[str] = set()
         self._load_readings()
         self.qso_quiet = qso_quiet
+        self.net_minutes = net_minutes
         self.qsos = QsoCounter(self.hubs, self.repeaters or (), qso_quiet, self.day)
 
     def _load_readings(self) -> None:
@@ -239,11 +299,13 @@ class DailyTotals:
         """Count key-ups that just ended (``Keyup.as_dict``) and transmissions just finished; True if any counted."""
         done = list(done)
         amounts, talkers = self._tally(finished, done, self._talkers)
-        qsos, longest = self.qsos.add(done)
+        qsos, longest, lengths = self.qsos.add(done)
         for key, amount in qsos.items():
             amounts[key] += amount
         if amounts:
             self.store.add(amounts)
+        if lengths:
+            self.store.raise_lengths(lengths)
         if talkers or longest:
             # Only recent days' talkers are held, so a day seen afresh never lowers its stored count.
             self.store.raise_to({**talkers, **longest})
@@ -298,7 +360,7 @@ class DailyTotals:
         seen: dict[tuple[str, str], set[str]] = {}
         amounts, talkers = self._tally(mine, found, seen)
         self.qsos = QsoCounter(self.hubs, self.repeaters or (), self.qso_quiet, self.day)
-        qsos, longest = self.qsos.add(merged)
+        qsos, longest, lengths = self.qsos.add(merged)
         for key, amount in qsos.items():
             if key[0] == day:
                 amounts[key] += amount
@@ -306,7 +368,7 @@ class DailyTotals:
         # A stretch begun yesterday was counted then, as far as it went; it only holds off a new one now.
         self.qsos.close_before(day)
         values = {(node, metric): value for (_day, node, metric), value in {**amounts, **talkers, **longest}.items()}
-        self.store.replace_day(day, values, keep=KEPT_ON_REBUILD)
+        self.store.replace_day(day, values, keep=KEPT_ON_REBUILD, lengths=lengths)
         self._talkers = {key: heard for key, heard in self._talkers.items() if key[0] != day}
         self._talkers.update(seen)
         # After a restore, air time counts on from the restored readings, which match the restored totals.
@@ -410,12 +472,13 @@ class DailyTotals:
     def today(self, now: float) -> dict[str, Any]:
         """Today's counters for every node: ``{"day", "nodes": {node: {metric: value}}}``.
 
-        With hubs, also ``qso_quiet_seconds``, so the page can say what a QSO is.
+        With hubs, also ``qso_quiet_seconds`` and ``net_minutes``, so the page can say what a QSO and a net are.
         """
         day = self.day(now)
-        found = {"day": day, "nodes": self._fill(self.store.rows(day, day))}
+        found = {"day": day, "nodes": self._fill(self._with_nets(self.store.rows(day, day), day, day))}
         if self.hubs:
             found["qso_quiet_seconds"] = self.qso_quiet
+            found["net_minutes"] = self.net_minutes
         return found
 
     def range(self, first: str, last: str, by: str = "day", nodes: Sequence[str] | None = None) -> dict[str, Any]:
@@ -436,7 +499,7 @@ class DailyTotals:
         if by not in PERIODS:
             raise ValueError(f"by must be one of {', '.join(PERIODS)}")
         nodes = self.watched if nodes is None else list(nodes)
-        rows = self.store.rows(start.isoformat(), end.isoformat())
+        rows = self._with_nets(self.store.rows(start.isoformat(), end.isoformat()), start.isoformat(), end.isoformat())
         spans = [(low.isoformat(), high.isoformat()) for low, high in _periods(start, end, by)]
         starts = [low for low, _high in spans]
         inside: list[list[tuple[str, str, str, float]]] = [[] for _ in spans]
@@ -453,6 +516,32 @@ class DailyTotals:
             "periods": periods,
             "total": self._fill(rows, nodes, peak=True),
         }
+
+    def _with_nets(
+        self, rows: list[tuple[str, str, str, float]], first: str, last: str,
+    ) -> list[tuple[str, str, str, float]]:
+        """The daily rows with nets split from the QSOs, by each QSO's kept length against ``net_minutes``.
+
+        The stored QSO figures hold the nets; days counted before lengths were
+        kept have no nets. A hub's longest QSO is the longest that isn't a net.
+        """
+        if not self.hubs:
+            return rows
+        found = self.store.qso_lengths(first, last, self.net_minutes * 60)
+        hubs, taking_part = set(self.hubs), set(self.repeaters or ())
+        measured = {(item.day, item.node) for item in found if item.node in hubs}
+        split = [row for row in rows if not (row[2] in LONGEST and (row[0], row[1]) in measured)]
+        # _fill sums each metric's rows, so negative rows take the nets out of the stored QSO figures
+        # without matching them row by row (a day's stored row may be missing).
+        for item in found:
+            day, node = item.day, item.node
+            if node in hubs:
+                split += [(day, node, "nets", item.nets), (day, node, "qsos", -item.nets),
+                          (day, node, "net_seconds", item.seconds), (day, node, "qso_seconds", -item.seconds),
+                          (day, node, "qso_longest_seconds", item.longest or 0.0)]
+            elif node in taking_part:
+                split += [(day, node, "nets", item.nets), (day, node, "qsos", -item.nets)]
+        return split
 
     def _blank(self, node: str, peak: bool = False) -> dict[str, float | int]:
         metrics = NODE_METRICS + (HUB_METRICS if node in self.hubs else ())

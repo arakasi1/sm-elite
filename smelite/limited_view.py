@@ -26,6 +26,9 @@ like the card's own "N linked", so it goes to everyone too (arakasi1/sm-elite#79
 Today's counters (``today``, in the startup data and on the socket) are the
 tiles' and hub cards' figures, each repeater's On air time among them, so
 ``limited`` keeps them too (arakasi1/sm-elite#68).
+Nets (``nets``, ``net_seconds`` and ``net_minutes`` in the daily totals,
+``today`` and the Stats page) are counts like the QSOs they are split from, so
+they go to everyone too (arakasi1/sm-elite#71).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what

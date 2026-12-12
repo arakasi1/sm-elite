@@ -1,8 +1,8 @@
 // Fork feature (stats page). A Stats button in the header opens a day, week,
 // month or year of the daily totals: per repeater overs (kerchunks stacked),
-// talk time, air time and the QSOs it took part in; per hub QSOs and their
-// lengths, overs, talk time, sessions by class and the busiest outside
-// talkers. "Compare" sets each figure beside the same
+// talk time, air time and the QSOs and nets it took part in; per hub QSOs and
+// their lengths, nets, overs, talk time, sessions by class and the busiest
+// outside talkers. "Compare" sets each figure beside the same
 // stretch of the period before. On for sites with node roles, or with
 // [history] stats_page = yes; the button stays hidden otherwise.
 //
@@ -412,6 +412,9 @@ function statsPageNodes(title, ids, data) {
   if (inQsos.length) {
     section.append(statsPageRows("QSOs taken part in (an over on its receiver)", inQsos, data, (totals) => totals.qsos || 0,
       (totals) => [[totals.qsos || 0, "stats-main"]], statsPageCount));
+    // Fork feature (nets).
+    section.append(statsPageRows("Nets taken part in (an over on its receiver)", inQsos, data, (totals) => totals.nets || 0,
+      (totals) => [[totals.nets || 0, "stats-main"]], statsPageCount));
   }
   if (data.period === "day") return section;
   const top = statsPageTop(ids, data, "keyups");
@@ -428,13 +431,16 @@ function statsPageHubs(hubs, data) {
   const section = statsPageSection("Hubs");
   const sessionsOn = Boolean(data.talkers?.enabled);
   const top = statsPageTop(hubs, data, "qsos");
+  const netTop = statsPageTop(hubs, data, "nets");
   for (const id of hubs) {
     const card = statsPageEl("article", "stats-hub");
     card.append(statsPageEl("h4", "", nodeName(id)));
     const metrics = [
       ["qsos", "QSOs", qsoNote(data.qso_quiet_seconds)],
-      ["qso_longest_seconds", "Longest QSO", "From the start of its first transmission to the end of its last"],
-      ["qso_average_seconds", "Average QSO", "The QSOs' total length over their number"],
+      ["qso_longest_seconds", "Longest QSO", "From the start of its first transmission to the end of its last, nets left out"],
+      ["qso_average_seconds", "Average QSO", "The QSOs' total length over their number, nets left out"],
+      // Fork feature (nets).
+      ["nets", "Nets", netNote(data.net_minutes)],
       ["overs", "Overs", "Transmissions this hub heard directly, kerchunks left out"],
       ["transmission_seconds", "Talk time", "How long this hub's transmissions lasted, kerchunks included"],
       ["outside_talkers_peak", data.period === "day" ? "Outside talkers" : "Outside talkers, busiest day",
@@ -444,6 +450,7 @@ function statsPageHubs(hubs, data) {
     if (data.period !== "day") {
       const unit = data.by === "month" ? "month" : "day";
       card.append(statsPageColumns(`QSOs by ${unit}`, id, data, "qsos", null, "QSOs", top));
+      card.append(statsPageColumns(`Nets by ${unit}`, id, data, "nets", null, "nets", netTop));
     }
     if (sessionsOn) {
       card.append(statsPageClasses(id, data), statsPageTalkers(id, data));
