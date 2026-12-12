@@ -6,7 +6,8 @@
 // the node. The server refuses Disconnect all and DTMF to non-admins.
 //
 // Loaded after verbs.js and before app.js; uses app.js globals (state, $, api,
-// canCommand, setLocalNode, openSounds, openSchedule, ...) only when called.
+// canCommand, setLocalNode, openSounds, openSchedule, ...) and verbs.js's
+// menuItem only when called.
 // renderControl calls foldAdvanced; network.js calls fillHubMenu once per hub card.
 
 const ADVANCED_KEY = "smelite-advanced-open";
@@ -51,8 +52,8 @@ function fillHubMenu(card, id) {
   panel.className = "menu-panel";
   panel.setAttribute("role", "menu");
   panel.append(
-    hubMenuItem("Announce", menu, () => announceOn(id)),
-    hubMenuItem("Schedule", menu, () => scheduleOn(id)),
+    menuItem("Announce", "", menu, () => announceOn(id)),
+    menuItem("Schedule", "", menu, () => scheduleOn(id)),
   );
   menu.append(summary, panel);
   menu.addEventListener("click", (event) => event.stopPropagation());
@@ -63,19 +64,6 @@ function fillHubMenu(card, id) {
     }
   });
   card.querySelector(".hub-actions").append(menu);
-}
-
-function hubMenuItem(label, menu, onClick) {
-  const item = document.createElement("button");
-  item.type = "button";
-  item.className = "menu-item";
-  item.setAttribute("role", "menuitem");
-  item.textContent = label;
-  item.addEventListener("click", () => {
-    menu.open = false;
-    onClick();
-  });
-  return item;
 }
 
 async function announceOn(hub) {

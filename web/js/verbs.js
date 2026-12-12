@@ -1,6 +1,6 @@
 // Fork feature (manager verbs). With node roles configured, people who may
 // control a node get Move (Add for a repeater with exclusive = no) and
-// Disconnect on each repeater tile, Add on each hub card, Move on a partner
+// Disconnect in a menu on each repeater tile, Add on each hub card, Move on a partner
 // hub's card (a hub with an operator tag), and a ✕ on each hub connection.
 // The server plans every verb, asks a question back when it would leave a
 // repeater in no hub (answered inline, here), and keeps the Undo.
@@ -26,16 +26,60 @@ function verbButton(label, title, onClick) {
   return button;
 }
 
+// A tile's verbs sit in a small menu in its header (arakasi1/sm-elite#68); their questions still show
+// on the tile, in .tile-actions, since the menu closes as a verb starts.
 function fillTileVerbs(tile, id) {
   if (!canCommand(id)) return;
   const exclusive = networkNode(id)?.exclusive !== false;
   const verb = exclusive ? "Move" : "Add";
-  tile.querySelector(".tile-actions").append(
-    verbButton(verb, exclusive ? `Move ${nodeLabel(id) || id} to a hub, replacing its link` : `Add ${nodeLabel(id) || id} to another hub`,
-      () => openPicker({ kind: "move", node: id, title: `${verb} ${nodeName(id)} to…`, host: tile.querySelector(".tile-actions") })),
-    verbButton("Disconnect", `Take ${nodeLabel(id) || id} off every link`,
-      (button) => runVerb("disconnect", { node: id }, tile.querySelector(".tile-actions"), button)),
+  const name = nodeLabel(id) || id;
+  const slot = tile.querySelector(".tile-actions");
+  const menu = document.createElement("details");
+  menu.className = "menu tile-menu";
+  const summary = document.createElement("summary");
+  summary.textContent = "⋯";
+  summary.title = `${verb} or disconnect ${name}`;
+  summary.setAttribute("aria-label", `Actions for ${name}`);
+  const panel = document.createElement("div");
+  panel.className = "menu-panel";
+  panel.setAttribute("role", "menu");
+  panel.append(
+    menuItem(`${verb}…`, exclusive ? `Move ${name} to a hub, replacing its link` : `Add ${name} to another hub`, menu,
+      () => openPicker({ kind: "move", node: id, title: `${verb} ${nodeName(id)} to…`, host: slot })),
+    menuItem("Disconnect", `Take ${name} off every link`, menu,
+      (item) => runVerb("disconnect", { node: id }, slot, item)),
   );
+  menu.append(summary, panel);
+  // A click outside closes it, as it does every menu (wireMenus), and so does Escape, back to its button.
+  menu.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !menu.open) return;
+    event.stopPropagation();
+    menu.open = false;
+    summary.focus();
+  });
+  menu.addEventListener("toggle", () => {
+    if (!menu.open) return;
+    // The panel hangs left from the button; near the left edge (a phone's first column) slide it back on screen.
+    panel.style.right = "";
+    const left = panel.getBoundingClientRect().left;
+    if (left < 8) panel.style.right = `${left - 8}px`;
+  });
+  tile.querySelector("header").append(menu);
+}
+
+// An item in a menu built here or in advanced.js (the hub card's More): it closes its menu, then acts.
+function menuItem(label, title, menu, onClick) {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "menu-item";
+  item.setAttribute("role", "menuitem");
+  item.textContent = label;
+  if (title) item.title = title;
+  item.addEventListener("click", () => {
+    menu.open = false;
+    onClick(item);
+  });
+  return item;
 }
 
 function fillHubVerbs(card, id) {

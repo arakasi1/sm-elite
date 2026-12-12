@@ -726,15 +726,21 @@ class Engine:
         await self._publish_today(time.time())
 
     async def _publish_today(self, now: float) -> None:
+        payload = self.today_counters(now)
+        if payload is not None:
+            await self.hub.publish_today(payload)
+
+    # Fork feature (repeater tile figures): shared with the startup data, so tiles show the counters at once.
+    def today_counters(self, now: float) -> dict | None:
+        """Today's counters as the socket's ``today`` message carries them, or None where the page shows none."""
         # The counters show only in the hub layout, so pages without roles get no new message.
-        if not self.network.active:
-            return
+        if self.daily is None or not self.network.active:
+            return None
         try:
-            payload = self.daily.today(now)
+            return self.daily.today(now)
         except sqlite3.Error as exc:
             log.warning("daily totals: could not read today's counters: %s", exc)
-            return
-        await self.hub.publish_today(payload)
+            return None
 
     # Fork feature (connection history): sessions per link, their class, and counts by class in the daily totals.
 

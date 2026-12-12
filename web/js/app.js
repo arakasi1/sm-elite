@@ -1736,11 +1736,13 @@ async function refreshHealth() {
 }
 
 function wireMenus() {
+  // Fork fix (repeater tile figures): capture phase, so a click on a button that stops its click
+  // from bubbling (tile and hub card verbs, the hub's More, stats links) still closes an open menu.
   document.addEventListener("click", (event) => {
     for (const menu of document.querySelectorAll("details.menu[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
     }
-  });
+  }, true);
   for (const menu of document.querySelectorAll("details.menu")) {
     menu.addEventListener("toggle", () => {
       if (!menu.open) return;
@@ -3357,6 +3359,7 @@ async function boot() {
   if (localStorage.getItem("smelite-touch") === "1") document.body.classList.add("touch");
   loadDisplay();
   state.boot = await api("/api/bootstrap");
+  if (state.boot.today) networkLive.today = state.boot.today; // Fork feature (repeater tile figures): js/network.js
   state.dropFirst = Boolean(state.boot.disconnect_first_default);
   const hash = location.hash.replace("#", "");
   const known = new Set((state.boot.nodes || []).map((node) => node.id));

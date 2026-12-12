@@ -23,6 +23,9 @@ tag (``[site] site_tag`` on our own hubs and repeaters) names the site that
 publishes the page, like its title, so ``limited`` keeps it (arakasi1/sm-elite#78).
 A Linked link's count of the nodes behind it (``linked``) is live activity
 like the card's own "N linked", so it goes to everyone too (arakasi1/sm-elite#79).
+Today's counters (``today``, in the startup data and on the socket) are the
+tiles' and hub cards' figures, each repeater's On air time among them, so
+``limited`` keeps them too (arakasi1/sm-elite#68).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
@@ -68,6 +71,17 @@ def may_see_host(request: web.Request) -> bool:
     Logged-in users always may; someone who isn't logged in only with public = read.
     """
     return request["user"] is not None or request.app["engine"].settings.public == "read"
+
+
+def may_see_activity(request: web.Request) -> bool:
+    """Whether the startup data may carry the network's activity (today's counters).
+
+    Logged-in users always may. With public = none, someone who isn't logged in
+    reads the startup data only for the login screen, so never; with read or
+    limited, yes, as the socket sends it. Any other value is never, so a new
+    one fails closed until it is added here.
+    """
+    return request["user"] is not None or request.app["engine"].settings.public in ("read", "limited")
 
 
 def trim_bootstrap(request: web.Request, reply: dict[str, Any]) -> dict[str, Any]:

@@ -2,12 +2,14 @@
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import AioHTTPTestCase
 
+from smelite.airtime import TxCounters
 from smelite.astdb import NodeDirectory
 from smelite.auth import AuthStore
 from smelite.config import NodeConfig, load_settings
@@ -17,6 +19,7 @@ from smelite.monitor import Engine
 from smelite.server import bootstrap, forwarded, guard, headers, health, heard, websocket
 from smelite.server import favorites_get, favorites_watch, sessions_csv, sessions_list
 from smelite.sessions import SessionStore
+from smelite.totals import TotalsStore
 
 HUB_DEMO = Path(__file__).resolve().parent.parent / "config" / "hub-demo" / "smelite.ini"
 STOCK = Path(__file__).resolve().parent.parent / "config" / "smelite.ini"
@@ -379,6 +382,56 @@ class LiveLastOverTests(SiteApp, AioHTTPTestCase):
                 pass
             self.assertEqual(message["data"]["last_over"][self.HUB], {self.OUTSIDE: 6000.0}, public)
             await socket.close()
+
+
+class OnAirTests(SiteApp, AioHTTPTestCase):
+    """Each repeater's On air time on its tile (arakasi1/sm-elite#68) is live activity: limited sends it to everyone."""
+
+    REPEATER = "1990"
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = self.settings()
+        settings.demo = False
+        settings.data_dir = data
+        settings.sessions_enabled = False
+        self.auth = AuthStore(data / "smelite.db")
+        self.totals = TotalsStore(data / "totals.db")
+        self.engine = Engine(settings, auth=self.auth, directory=NodeDirectory(data / "astdb.txt", data / "private.txt", "", 15),
+                             totals=self.totals)
+        app = web.Application(middlewares=[forwarded, headers, guard])
+        app["engine"] = self.engine
+        app.router.add_get("/api/bootstrap", bootstrap)
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.totals.close()
+
+    async def air(self, *readings):
+        """app_rpt readings of the repeater's TX time today, a second apart up to now, then the minute's flush."""
+        now = time.time()
+        for index, seconds in enumerate(readings):
+            self.engine.daily.observe_air(self.REPEATER, TxCounters(seconds, seconds), now - (len(readings) - 1 - index))
+        await self.engine._flush_totals(force=True)
+
+    async def test_not_logged_in_gets_on_air_with_limited_in_startup_data_on_connect_and_later(self):
+        await self.air(600.0, 642.5)
+        _, startup = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual(startup["today"]["nodes"][self.REPEATER]["tx_seconds"], 42.5)
+        self.engine.settings.public = "limited"
+        socket = await self.client.ws_connect("/ws")
+        await socket.send_json({"action": "subscribe", "nodes": [self.REPEATER]})
+        while (message := await socket.receive_json(timeout=5))["type"] != "today":
+            pass
+        self.assertEqual(message["data"]["nodes"][self.REPEATER]["tx_seconds"], 42.5)
+        await self.air(652.5)
+        while (message := await socket.receive_json(timeout=5))["type"] != "today":
+            pass
+        self.assertEqual(message["data"]["nodes"][self.REPEATER]["tx_seconds"], 52.5)
+        await socket.close()
 
 
 class NoRolesHistoryTests(HistoryApp, AioHTTPTestCase):

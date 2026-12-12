@@ -90,7 +90,7 @@ function tileFor(id) {
   tile.className = "tile";
   tile.dataset.repeater = id;
   tile.innerHTML = `
-    <header><h3 class="tile-name"></h3></header>
+    <header><div class="tile-title"><h3 class="tile-name"></h3><p class="tile-number"></p></div></header>
     <p class="tile-hubs"></p>
     <p class="lamps">
       <span class="lamp lamp-rx" title="Someone is keyed on its input">RX</span>
@@ -100,9 +100,17 @@ function tileFor(id) {
       <span class="rx-track"><span class="rx-fill"></span><span class="rx-peak"></span></span>
       <span class="rx-read"></span><span class="rx-clip" hidden>CLIP</span>
     </div>
-    <p class="tile-counts" hidden></p>
+    <dl class="tile-counts" title="Today, since midnight" hidden>
+      <dt title="Overs on its own receiver today: key-ups that aren't kerchunks">Overs</dt><dd data-figure="overs"></dd>
+      <dt title="Very short key-ups on its own receiver today">Kerchunks</dt><dd data-figure="kerchunks"></dd>
+      <dt title="How long its own receiver was keyed by RF today">Heard</dt><dd data-figure="heard"></dd>
+      <dt title="How long its transmitter was keyed today for any reason: repeating, network audio, IDs. From app_rpt's own count, updated about once a minute">On air</dt><dd data-figure="on-air"></dd>
+    </dl>
     <div class="tile-actions"></div>`;
-  tile.querySelector(".tile-name").replaceChildren(...labelled(id, id));
+  // The name and the number on lines of their own, so a long name never wraps away from its number.
+  const named = Boolean(nodeLabel(id));
+  tile.querySelector(".tile-name").replaceChildren(...labelled(id, id).filter((part) => !part.classList?.contains("sub")));
+  tile.querySelector(".tile-number").textContent = named ? id : "";
   tile.querySelector("header").append(healthDot(id));
   fillTileVerbs(tile, id); // Fork feature (manager verbs): js/verbs.js
   insertInOrder($("strip"), tile, id, "repeater");
@@ -455,13 +463,17 @@ function todayFor(id) {
   return networkLive.today?.nodes?.[String(id)] || null;
 }
 
+// One figure per line: Heard is its receiver's talk time, On air its transmitter's air time (tx_seconds).
 function paintTileCounts(tile) {
   const counts = todayFor(tile.dataset.repeater);
-  const line = tile.querySelector(".tile-counts");
-  line.hidden = !counts;
+  const figures = tile.querySelector(".tile-counts");
+  figures.hidden = !counts;
   if (!counts) return;
-  line.textContent = `Today ${plural(overs(counts.keyups, counts.kerchunks), "over")} · ${plural(counts.kerchunks, "kerchunk")} · ${talkClock(counts.talk_seconds)} talk`;
-  line.title = "Since midnight: overs on its own receiver, kerchunks (very short transmissions) beside them, and how long its receiver was keyed";
+  const show = (name, text) => { figures.querySelector(`[data-figure="${name}"]`).textContent = text; };
+  show("overs", String(overs(counts.keyups, counts.kerchunks)));
+  show("kerchunks", String(Number(counts.kerchunks) || 0));
+  show("heard", talkClock(counts.talk_seconds));
+  show("on-air", talkClock(counts.tx_seconds));
 }
 
 function paintHubCounts(card) {

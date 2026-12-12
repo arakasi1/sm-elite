@@ -1,6 +1,6 @@
 /* Fork feature (manager verbs): only used when nodes have roles (js/verbs.js). */
 .tile-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
-.tile-actions button.verb, .hub-actions button.verb { margin-left: 0; }
+.hub-actions button.verb { margin-left: 0; }
 .hub-conns td.row-actions button.verb { margin: 0 0.2rem; padding: 0.1rem 0.4rem; }
 
 .verb-ask {

@@ -443,8 +443,7 @@ async def bootstrap(request: web.Request) -> web.Response:
         if settings.site_tag and item["role"] and not item["operator"]:
             item["site_tag"] = settings.site_tag
     nodes.sort(key=lambda item: settings.display_key(item["id"]))
-    # Fork feature (public limited): with limited, someone who isn't logged in gets no operator tags or setup facts.
-    return web.json_response(limited_view.trim_bootstrap(request, {
+    reply = {
         "title": settings.title,
         "callsign": settings.callsign,
         "location": settings.location,
@@ -473,7 +472,13 @@ async def bootstrap(request: web.Request) -> web.Response:
         "commands": _command_items(settings) if _require(request, "operator") else [],
         "site_theme": _site_theme(engine),
         "disconnect_first_default": _disconnect_first_default(engine),
-    }))
+    }
+    # Fork feature (repeater tile figures): today's counters, as the socket sends them, so tiles show them at once.
+    today = engine.today_counters(time.time()) if limited_view.may_see_activity(request) else None
+    if today is not None:
+        reply["today"] = today
+    # Fork feature (public limited): with limited, someone who isn't logged in gets no operator tags or setup facts.
+    return web.json_response(limited_view.trim_bootstrap(request, reply))
 
 
 def _site_theme(engine: Engine) -> dict | None:
