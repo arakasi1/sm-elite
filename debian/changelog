@@ -1,3 +1,21 @@
+sm-elite (0.2.24+fork13) unstable; urgency=medium
+
+  * Keyboard: when you can control a node, every node you can click into
+    Target (node cards, hub cards, Last heard, Find a node, Favorites) is
+    also reachable with Tab, and Enter puts it in Target. Favorites' column
+    headers sort from the keyboard too. Every focused control shows a ring
+    in the theme's accent colour.
+  * Screen readers no longer read the node cards' timers out every second.
+  * Easier to read and tap: tags and the stats/map links are a little
+    larger, the links are bigger targets, and a transmitting row's amber
+    and the key's Favorite activity label have more contrast.
+  * On a phone, a full node card's table scrolls inside the card instead of
+    making the whole page scroll sideways.
+  * These reach every site. Upstream's built-in themes are unchanged; for a
+    light page, use Daylight.
+
+ -- Cody Anderson <cody@arakasi.net>  Sat, 12 Dec 2026 08:23:25 -0700
+
 sm-elite (0.2.24+fork12) unstable; urgency=medium
 
   * New: repeater tiles show four figures, one per line: Overs, Kerchunks,
