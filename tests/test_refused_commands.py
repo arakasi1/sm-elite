@@ -7,7 +7,7 @@ from unittest import mock
 
 from smelite.config import NodeConfig, Settings
 from smelite.monitor import Engine
-from test_advanced_drawer import HUB, CommandCase, stock
+from test_advanced_drawer import CANYON, HUB, CommandCase, stock
 
 REFUSAL = "Error: login is read-only"
 
@@ -43,6 +43,57 @@ class RunCommandReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.reply(raw), "OK")
         raw = "Response: Success\r\nMessage: Command output follows\r\nOutput: linked\r\n\r\n"
         self.assertEqual(await self.reply(raw), "linked")
+
+
+class GateRefusalCase(CommandCase):
+    """/api/command against an AMI login behind a gate that refuses every command, as allstar-ami-gate answers
+    (arakasi1/sm-elite#75)."""
+
+    # The gate's Message: for each refused command; it repeats it in Output: for a Command action.
+    REASONS = {
+        "connect": "1981 is not in connect targets",
+        "monitor": "1981 is not in monitor targets",
+        "disconnect": "1981 is not in disconnect targets",
+        "dtmf": "dtmf is not enabled",
+    }
+
+    async def get_application(self):
+        app = await super().get_application()
+        # Through run_command's reading of the AMI reply, not the demo's canned answer.
+        self.engine.settings.demo = False
+        self.reason = ""
+
+        async def gate(ami, send):
+            return f"Response: Error\r\nActionID: 7\r\nMessage: {self.reason}\r\nOutput: {self.reason}\r\n\r\n"
+
+        self.engine.pool.call = gate
+        return app
+
+    async def check_refusals(self, user, local):
+        for action, reason in self.REASONS.items():
+            with self.subTest(action):
+                self.reason = reason
+                body = {"digits": "*73"} if action == "dtmf" else {"target": "1981"}
+                status, data = await self.post(user, node=local, action=action, **body)
+                self.assertEqual(status, 200)
+                self.assertEqual(data["detail"], f"Error: {reason}")
+                self.assertEqual(self.entries()[-1], (user, action, local, "failed"))
+                detail = self.log.recent()[0]["detail"]
+                self.assertEqual(detail, f"{data['command']} · Error: {reason}")
+
+
+class GateRefusalTests(GateRefusalCase):
+    async def test_a_refused_advanced_command_answers_with_the_gates_reason(self):
+        await self.check_refusals("ada", CANYON)
+
+
+class StockGateRefusalTests(GateRefusalCase):
+    """No roles: an operator's refused command answers with the reason too."""
+
+    nodes = staticmethod(stock)
+
+    async def test_a_refused_command_answers_with_the_gates_reason(self):
+        await self.check_refusals("op", "1998")
 
 
 class DisconnectFirstCase(CommandCase):
