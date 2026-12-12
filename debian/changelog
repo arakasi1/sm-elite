@@ -1,3 +1,35 @@
+sm-elite (0.2.24+fork11) unstable; urgency=medium
+
+  * New: on sites with node roles, links are classed by direction. A link a
+    hub or repeater dials out to a node that isn't yours or a partner's is
+    Linked: an outside node, such as a net, that you are visiting. Links
+    that come in stay Club, Partner, Member or Visitor. Classes show as
+    small tags on hub rows and in Last heard, and the Connections and Stats
+    pages count Linked as a class of its own. Members still come from the
+    hubs' allowlists, read only with connection history on.
+  * New: a Last heard row from a Linked net reads "641894 (+113 linked)",
+    and a repeater in no hub that dialed a net reads "On <node>" in its
+    usual colour instead of a red "Not in a hub".
+  * New: Last heard's Hub column is now Via, and its cells read just the
+    hub or link label. A hub row whose link hasn't had an over since it
+    joined reads "Not since joining" instead of "Never".
+  * New: each AllStar node number has small links to its AllStarLink stats
+    page and bubble chart of the linked tree, opened in a new tab. The
+    dashboard itself fetches nothing.
+  * New setting: site_tag in [site] tags your own hubs and repeaters the way
+    a partner's operator tag marks theirs. It is display only.
+  * New command: import-archive reads app_rpt's activity logs (archivedir)
+    into the daily totals, connection history and Last heard, for the days
+    before the dashboard's own records. It can map old node numbers by
+    date, move a renumbered node's history to its new number (--rename),
+    and has a dry run. See docs/import-archive.md.
+  * The service now holds a shared lock on its data folder while it runs,
+    so an import can't write while the service is up.
+  * Sites without node roles see no change, apart from the stats links and
+    the data folder lock.
+
+ -- Cody Anderson <cody@arakasi.net>  Sat, 12 Dec 2026 02:41:38 -0700
+
 sm-elite (0.2.24+fork10) unstable; urgency=medium
 
   * New: on sites with node roles, each repeater tile and card can show a
