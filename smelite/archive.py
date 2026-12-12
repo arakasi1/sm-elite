@@ -18,6 +18,9 @@ The pieces, each meant to be reused by later payloads:
 - Payloads (``PAYLOADS``): each makes a ``Plan`` from the events (what it would
   write, as report lines) whose ``apply`` writes it in one go. A dry run prints the
   plans and applies none.
+
+``--rename OLD=NEW`` runs on its own, without logs: it moves a renumbered node's
+history in the stores (``plan_rename``) to its new number.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import logging
 import os
 import pwd
 import re
+import sqlite3
 import sys
 import time
 from collections import Counter, defaultdict
@@ -36,12 +40,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote
 
 from .commands import NODE_RE
 from .config import Settings, load_settings
 from .history import LOCAL, LOCAL_DESC, Keyup
 from .network import NetworkTracker, is_kerchunk
-from .totals import TotalsStore, day_of, zone
+from .totals import LONGEST, PEAKS, TotalsStore, day_of, zone
 
 log = logging.getLogger(__name__)
 
@@ -440,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Import app_rpt's activity logs (archivedir) into the dashboard's stores, "
                     "for the days before its own records. Stop the service first.",
     )
-    parser.add_argument("archive", type=Path, help="app_rpt's archivedir: <dir>/<node>/YYYYMMDD.txt")
+    parser.add_argument("archive", type=Path, nargs="?", help="app_rpt's archivedir: <dir>/<node>/YYYYMMDD.txt")
     parser.add_argument("--config", help="path to smelite.ini")
     parser.add_argument(
         "--map", dest="renumber", action="append", default=[], type=parse_renumber, metavar="OLD=NEW[,FROM..TO]",
@@ -450,12 +455,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--timezone", help="the zone the logs' times are in (default: [history] timezone, else the system's)",
     )
     parser.add_argument("--dry-run", action="store_true", help="print what would be imported and write nothing")
+    parser.add_argument(
+        "--rename", type=parse_rename, metavar="OLD=NEW",
+        help="move a renumbered node's history in the stores to its new number (on its own, without a folder)",
+    )
+    parser.add_argument("--merge", action="store_true",
+                        help="with --rename: add the history to the new number's own records, when it has some")
     return parser
 
 
 def main(argv: Sequence[str], find_config: Callable[[str | None], Path]) -> int:
     """Run ``import-archive``; the exit code (0 done, 1 refused, 2 bad arguments)."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.rename is not None and (args.archive is not None or args.renumber):
+        parser.error("--rename runs on its own, without a folder or --map")
+    if args.rename is None and args.merge:
+        parser.error("--merge goes with --rename")
+    if args.rename is None and args.archive is None:
+        parser.error("give app_rpt's archivedir folder, or --rename OLD=NEW")
     path = find_config(args.config)
     if not path.is_file():
         print(f"config not found: {path}", file=sys.stderr)
@@ -473,7 +491,7 @@ def main(argv: Sequence[str], find_config: Callable[[str | None], Path]) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    if not args.archive.is_dir():
+    if args.archive is not None and not args.archive.is_dir():
         print(f"not a folder: {args.archive}", file=sys.stderr)
         return 2
     try:
@@ -496,6 +514,12 @@ def main(argv: Sequence[str], find_config: Callable[[str | None], Path]) -> int:
         print(f"could not lock {settings.data_dir}: {exc.strerror or exc}", file=sys.stderr)
         return 1
     try:
+        if args.rename is not None:
+            try:
+                return run_rename(plan_rename(settings, args.rename, args.merge), args.dry_run)
+            except sqlite3.Error as exc:
+                print(f"could not rename in the stores: {exc}", file=sys.stderr)
+                return 1
         context = Context(settings, days_zone, numbers, day_of(time.time(), days_zone))
         try:
             events, report = read_archive(args.archive, log_zone)
@@ -522,3 +546,240 @@ def _user(uid: int) -> str:
         return pwd.getpwuid(uid).pw_name
     except KeyError:
         return str(uid)
+
+
+# Renaming a node
+
+
+def parse_rename(text: str) -> Renumber:
+    """``OLD=NEW``: a rename moves every day, so it takes no range."""
+    if "," in text:
+        raise argparse.ArgumentTypeError(f"{text!r}: expected OLD=NEW with two node numbers (a rename takes no days)")
+    return parse_renumber(text)
+
+
+@dataclass(frozen=True)
+class Renamed:
+    """A column of node numbers that a rename moves, and how the report names its rows."""
+
+    file: str
+    table: str
+    column: str
+    store: str
+    what: str
+    where: str
+
+    def survey(self, db: sqlite3.Connection, table: str, plan: RenamePlan) -> None:
+        """Add what the report needs beyond the row counts; most columns need nothing."""
+
+    def move(self, db: sqlite3.Connection, table: str, old: str, new: str) -> None:
+        db.execute(f"UPDATE {table} SET {self.column} = ? WHERE {self.column} = ?", (new, old))
+
+
+@dataclass(frozen=True)
+class RenamedDaily(Renamed):
+    """Daily totals: the old number's days, added to any the new number has."""
+
+    def survey(self, db: sqlite3.Connection, table: str, plan: RenamePlan) -> None:
+        days = {node: {row[0] for row in db.execute(f"SELECT DISTINCT day FROM {table} WHERE {self.column} = ?",
+                                                     (node,))}
+                for node in (plan.old, plan.new)}
+        plan.days = sorted(days[plan.old])
+        plan.shared_days = sorted(days[plan.old] & days[plan.new])
+
+    def move(self, db: sqlite3.Connection, table: str, old: str, new: str) -> None:
+        _move_daily(db, table, old, new)
+
+
+@dataclass(frozen=True)
+class RenamedSessions(Renamed):
+    """Sessions: the old number's links are over, so open ones end where they were last seen."""
+
+    def survey(self, db: sqlite3.Connection, table: str, plan: RenamePlan) -> None:
+        plan.still_open += db.execute(f"SELECT COUNT(*) FROM {table} WHERE {self.column} = ? AND disconnected IS NULL",
+                                      (plan.old,)).fetchone()[0]
+
+    def move(self, db: sqlite3.Connection, table: str, old: str, new: str) -> None:
+        db.execute(f"UPDATE {table} SET disconnected = last_seen WHERE {self.column} = ? AND disconnected IS NULL",
+                   (old,))
+        super().move(db, table, old, new)
+
+
+# Every store of history kept per node number, both ends where a row has two: the node and the far end.
+RENAMED = (
+    RenamedDaily(TOTALS_DB, "daily", "node", "Daily totals", "value", "on {node}"),
+    Renamed(HISTORY_DB, "heard", "node", "Last heard", "key-up", "on {node}"),
+    Renamed(HISTORY_DB, "heard", "source", "Last heard", "key-up", "from {node} heard on other nodes"),
+    RenamedSessions(SESSIONS_DB, "sessions", "node", "Connection history", "session", "on {node}"),
+    RenamedSessions(SESSIONS_DB, "sessions", "remote", "Connection history", "session",
+                    "of {node} linked into other nodes"),
+)
+# Per-day highs, not amounts, so a merge keeps the higher of the two.
+HIGHEST = PEAKS | LONGEST
+
+
+@dataclass
+class Stores:
+    """One connection to the stores in ``RENAMED`` that exist, each attached under its file's stem.
+
+    One connection, so a rename commits across the files at once (no store uses WAL).
+    """
+
+    db: sqlite3.Connection
+    schemas: dict[str, str]
+
+    def table(self, file: str, table: str) -> str | None:
+        """``schema.table``, or None when the file or the table isn't there."""
+        schema = self.schemas.get(file)
+        if schema is None:
+            return None
+        found = self.db.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?", (table,))
+        return f"{schema}.{table}" if found.fetchone() else None
+
+    def count(self, table: str, where: str, *params: str) -> int:
+        return self.db.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", params).fetchone()[0]
+
+
+def open_stores(data_dir: Path, readonly: bool) -> Stores | None:
+    """The stores in ``RENAMED`` that exist (read only: never created or changed), or None for none."""
+    files = list(dict.fromkeys(spec.file for spec in RENAMED if (data_dir / spec.file).is_file()))
+    if not files:
+        return None
+
+    def name(file: str) -> str:
+        path = data_dir / file
+        return f"file:{quote(str(path))}?mode=ro" if readonly else str(path)
+
+    db = sqlite3.connect(name(files[0]), uri=readonly)
+    try:
+        db.execute("PRAGMA busy_timeout = 5000")
+        for file in files[1:]:
+            db.execute(f"ATTACH DATABASE ? AS {Path(file).stem}", (name(file),))
+    except sqlite3.Error:
+        db.close()
+        raise
+    return Stores(db, {files[0]: "main", **{file: Path(file).stem for file in files[1:]}})
+
+
+@dataclass
+class RenamePlan:
+    """Rows to move from ``old`` to ``new`` in each store, and what ``new`` already has."""
+
+    data_dir: Path
+    old: str
+    new: str
+    merge: bool
+    watched: bool
+    moving: dict[Renamed, int] = field(default_factory=dict)
+    existing: dict[Renamed, int] = field(default_factory=dict)
+    days: list[str] = field(default_factory=list)
+    shared_days: list[str] = field(default_factory=list)
+    still_open: int = 0
+
+    @property
+    def empty(self) -> bool:
+        return not any(self.moving.values())
+
+    @property
+    def clash(self) -> bool:
+        return any(self.existing.values())
+
+    def _counts(self, counts: Mapping[Renamed, int], node: str) -> list[str]:
+        found: dict[str, list[str]] = defaultdict(list)
+        for spec, count in counts.items():
+            if count:
+                found[spec.store].append(f"{plural(count, spec.what)} {spec.where.format(node=node)}")
+        return [f"{store}: {', '.join(parts)}" for store, parts in found.items()]
+
+    def lines(self) -> list[str]:
+        found = [f"Renaming {self.old} to {self.new}:"]
+        if self.empty:
+            found.append(f"  Nothing to move: no records under {self.old}.")
+        for line in self._counts(self.moving, self.old):
+            if line.startswith("Daily totals:") and self.days:
+                line += f" ({plural(len(self.days), 'day')}, {self.days[0]} to {self.days[-1]};" \
+                        " QSOs and sessions by class included)"
+            found.append(f"  {line}.")
+        if self.still_open:
+            found.append(f"  {plural(self.still_open, 'session')} still open under {self.old}: each ends at the last"
+                         " poll that saw it.")
+        if self.clash and not self.empty:
+            found.append(f"  {self.new} already has records:")
+            found += [f"    {line}." for line in self._counts(self.existing, self.new)]
+            if self.merge:
+                if self.shared_days:
+                    days = ", ".join(self.shared_days)
+                    found.append(f"  Merge: daily totals on {plural(len(self.shared_days), 'day')} both numbers have"
+                                 f" ({days}): counts and times added, for the longest QSO and outside talkers"
+                                 " the higher kept.")
+                found.append(f"  Merge: {self.old}'s key-ups and sessions join {self.new}'s.")
+        if not self.watched:
+            found.append(f"  {self.new} isn't one of this dashboard's nodes: add it to nodes.ini to see its history.")
+        found.append("  Left alone: the action log, scheduled jobs, users' node limits and favorites; change those"
+                     " yourself.")
+        return found
+
+    def apply(self) -> None:
+        if self.empty:
+            return
+        stores = open_stores(self.data_dir, readonly=False)
+        if stores is None:
+            return
+        db = stores.db
+        try:
+            with db:
+                for spec in RENAMED:
+                    table = stores.table(spec.file, spec.table)
+                    if table is not None:
+                        spec.move(db, table, self.old, self.new)
+                airtime = stores.table(TOTALS_DB, "airtime")
+                if airtime is not None:
+                    # app_rpt's last air-time reading of a number that's gone; the new number's counters are its own.
+                    db.execute(f"DELETE FROM {airtime} WHERE node = ?", (self.old,))
+        finally:
+            db.close()
+
+
+def _move_daily(db: sqlite3.Connection, table: str, old: str, new: str) -> None:
+    """Move ``old``'s daily values to ``new``: added to any it has, or for highs the higher kept."""
+    highs = ",".join("?" for _ in HIGHEST) or "''"
+    db.execute(
+        f"INSERT INTO {table} (day, node, metric, value) SELECT day, ?, metric, value FROM {table} WHERE node = ?"
+        " ON CONFLICT (day, node, metric) DO UPDATE SET value ="
+        f" CASE WHEN metric IN ({highs}) THEN MAX(value, excluded.value) ELSE value + excluded.value END",
+        (new, old, *sorted(HIGHEST)),
+    )
+    db.execute(f"DELETE FROM {table} WHERE node = ?", (old,))
+
+
+def plan_rename(settings: Settings, rule: Renumber, merge: bool) -> RenamePlan:
+    """Count what a rename would move, reading the stores only (a dry run creates no file)."""
+    plan = RenamePlan(settings.data_dir, rule.old, rule.new, merge, rule.new in settings.monitored_ids())
+    stores = open_stores(settings.data_dir, readonly=True)
+    if stores is None:
+        return plan
+    try:
+        for spec in RENAMED:
+            table = stores.table(spec.file, spec.table)
+            if table is None:
+                continue
+            for node, counts in ((rule.old, plan.moving), (rule.new, plan.existing)):
+                counts[spec] = stores.count(table, f"{spec.column} = ?", node)
+            spec.survey(stores.db, table, plan)
+    finally:
+        stores.db.close()
+    return plan
+
+
+def run_rename(plan: RenamePlan, dry_run: bool) -> int:
+    """Print the plan, then refuse, stop (a dry run) or apply it; the exit code."""
+    print("\n".join(plan.lines()))
+    if plan.clash and not plan.empty and not plan.merge:
+        print(f"{plan.new} already has records: give --merge to add {plan.old}'s history to them", file=sys.stderr)
+        return 1
+    if dry_run:
+        print("Dry run: nothing written.")
+        return 0
+    plan.apply()
+    print("Renamed." if not plan.empty else "Nothing renamed.")
+    return 0

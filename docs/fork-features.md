@@ -244,6 +244,7 @@ A command, `python3 -m smelite import-archive <folder>`, reads app_rpt's activit
 
 - **Turn it on:** nothing to set: it does nothing until you run it. Stop the service first and run it as the service's user. It refuses to run while the service or another import holds the stores, which the service now holds (shared) while it runs; a service started during an import waits for it to finish.
 - **Not imported:** air time, links, link key-ups, and hubs' transmissions and QSOs.
+- **Renaming a node's history:** `import-archive --rename OLD=NEW` moves everything the dashboard holds under a renumbered node's old number (daily totals with QSOs and sessions by class, Last heard and connection history, as the node and as the far end) to its new number. It refuses when the new number already has records unless given `--merge`, which adds them together and reports the days that merged; `--dry-run` prints the rows it would move. The action log and settings (scheduled jobs, users' node limits, favorites) are left alone.
 - **Settings:** none. It reads `[history] timezone` and `kerchunk_seconds` like the live counts. See [Import app_rpt's activity logs](import-archive.md).
 
 ## Via column and "Not since joining"

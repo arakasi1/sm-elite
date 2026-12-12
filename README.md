@@ -67,7 +67,7 @@ Everything is original code, apart from the node status updater, which comes fro
 | [Schedule](docs/schedule.md) | timed and one-time actions |
 | [Last heard](docs/last-heard.md) | one row per transmission, echoes, kerchunks, the heard API |
 | [Stats](docs/stats.md) | a day, week, month or year of the daily totals, compared with the period before |
-| [Import activity logs](docs/import-archive.md) | bringing app_rpt's activity logs from before the dashboard into the daily totals |
+| [Import activity logs](docs/import-archive.md) | bringing app_rpt's activity logs from before the dashboard into the daily totals, and moving a renumbered node's history to its new number |
 | [Themes](docs/themes.md) | built-in and custom themes, the site default |
 | [Connection history](docs/connection-history.md) | sessions per link, classes, who sees IP addresses, the sessions API |
 | [Action log](docs/action-log.md) | what is recorded, results, filters and CSV, and for how long |

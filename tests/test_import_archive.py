@@ -1,8 +1,10 @@
-"""import-archive (fork feature): app_rpt's activity logs into the daily totals, checked through the HTTP app."""
+"""import-archive (fork feature): app_rpt's activity logs into the daily totals, and renaming a node's history,
+checked through the HTTP app."""
 
 import contextlib
 import io
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
@@ -14,13 +16,16 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from smelite.__main__ import main
-from smelite.archive import HISTORY_DB, TOTALS_DB, hold_for_service
+from smelite.archive import HISTORY_DB, RENAMED, SESSIONS_DB, TOTALS_DB, hold_for_service
 from smelite.auth import AuthStore
 from smelite.config import load_settings
-from smelite.history import HistoryStore
+from smelite.history import LOCAL, LOCAL_DESC, HistoryStore, Keyup
 from smelite.monitor import Engine
+from smelite.server import heard as heard_api
+from smelite.server import sessions_list as sessions_api
 from smelite.server import forwarded, guard, headers
 from smelite.server import totals as totals_api
+from smelite.sessions import SessionStore
 from smelite.totals import TotalsStore
 
 HUB, RIDGE, MESA = "1993", "1990", "1991"
@@ -65,6 +70,7 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
     """A scratch site (config, data folder and archive folder); the import runs through the command line."""
 
     nodes = NETWORK_NODES
+    extra = ""
 
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -73,7 +79,8 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         self.data = root / "data"
         self.config = root / "smelite.ini"
         self.config.write_text(
-            "[server]\ndata_dir = data\n\n[nodes]\nfile = nodes.ini\n\n[history]\ntimezone = America/Denver\n",
+            "[server]\ndata_dir = data\n\n[nodes]\nfile = nodes.ini\n\n[history]\ntimezone = America/Denver\n"
+            + self.extra,
             encoding="utf-8",
         )
         (root / "nodes.ini").write_text(self.nodes, encoding="utf-8")
@@ -124,20 +131,24 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         auth = AuthStore(settings.data_dir / "smelite.db")
         history = HistoryStore(settings.data_dir / HISTORY_DB, settings.history_days)
         totals = TotalsStore(settings.data_dir / TOTALS_DB)
+        sessions = SessionStore(settings.data_dir / SESSIONS_DB, settings.sessions_days)
         try:
             cookie = {}
             if role is not None:
                 auth.create_user(role, "long-password", role)
                 cookie = {"Cookie": f"smelite={auth.create_session(auth.get_user(role))}"}
             app = web.Application(middlewares=[forwarded, headers, guard])
-            app["engine"] = Engine(settings, auth=auth, directory=None, history=history, totals=totals)
+            app["engine"] = Engine(settings, auth=auth, directory=None, history=history, totals=totals, sessions=sessions)
             app.router.add_get("/api/totals", totals_api)
+            app.router.add_get("/api/heard", heard_api)
+            app.router.add_get("/api/sessions", sessions_api)
             async with TestClient(TestServer(app)) as client:
                 response = await client.get(path, headers=cookie)
                 return response.status, await response.json()
         finally:
             history.close()
             totals.close()
+            sessions.close()
             auth.close()
 
 
@@ -361,3 +372,288 @@ class StoreLockTests(ImportCase):
     def test_a_folder_that_cant_be_locked_never_stops_the_service(self):
         with self.assertLogs("smelite.archive", "WARNING"):
             self.assertIsNone(hold_for_service(self.data / "missing"))
+
+
+# Mesa Peak, renumbered from 1991 to 1992: both numbers are in the config, so "nothing under the old" shows.
+RENUMBERED = "1992"
+RENAME_NODES = NETWORK_NODES + f"""
+[{RENUMBERED}]
+host = mesa.demo.invalid
+user = demo
+pass =
+role = repeater
+label = Mesa Peak
+"""
+DAY = "2026-12-02"
+AT = datetime(2026, 12, 2, 9, 0, tzinfo=ZoneInfo("America/Denver")).timestamp()
+
+
+class RenameCase(ImportCase):
+    """Records under Mesa Peak's old number, put there through the stores' own write paths."""
+
+    nodes = RENAME_NODES
+    extra = "\n[sessions]\nenabled = yes\n"
+
+    def seed(self, node=MESA, day=DAY, at=AT, **amounts):
+        """Mesa's records for one day: totals, its own key-up heard on the hub, and a link each way."""
+        totals = TotalsStore(self.data / "totals.db")
+        totals.add({(day, node, metric): value
+                    for metric, value in {"keyups": 3, "talk_seconds": 20.0, "qsos": 1, **amounts}.items()})
+        totals.raise_to({(day, HUB, "qso_longest_seconds"): 90.0})
+        totals.close()
+        history = HistoryStore(self.data / "history.db")
+        history.add(Keyup(node=node, source=LOCAL, desc=LOCAL_DESC, started=at, ended=at + 10))
+        history.add(Keyup(node=HUB, source=node, desc="Mesa Peak", started=at + 0.5, ended=at + 10))
+        history.close()
+        sessions = SessionStore(self.data / "sessions.db")
+        closed = sessions.insert(node, "1981", "Visitor", None, "visitor", "IN", at, at)
+        sessions.close_session(closed, at + 600)
+        sessions.insert(HUB, node, "Mesa Peak", None, "club", "OUT", at, at + 3600)
+        sessions.close()
+
+    def rename(self, *options):
+        """Run ``import-archive --rename``; its exit code and what it printed."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = main(["import-archive", "--config", str(self.config), *options])
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue() + err.getvalue()
+
+    async def served(self, node):
+        """What an app built on the data folder serves for ``node``: its day's totals, Last heard and sessions."""
+        settings = load_settings(self.config)
+        history = HistoryStore(settings.data_dir / "history.db")
+        totals = TotalsStore(settings.data_dir / "totals.db")
+        sessions = SessionStore(settings.data_dir / "sessions.db")
+
+        @web.middleware
+        async def visitor(request, handler):
+            request["user"] = None
+            return await handler(request)
+
+        try:
+            app = web.Application(middlewares=[visitor])
+            app["engine"] = Engine(settings, auth=None, directory=None, history=history, totals=totals, sessions=sessions)
+            app.router.add_get("/api/totals", totals_api)
+            app.router.add_get("/api/heard", heard_api)
+            app.router.add_get("/api/sessions", sessions_api)
+            async with TestClient(TestServer(app)) as client:
+                found = {}
+                for name, path in (("totals", f"/api/totals?from={DAY}&to={DAY}&nodes={node}"),
+                                   ("heard", f"/api/heard?nodes={node}"), ("sessions", "/api/sessions")):
+                    response = await client.get(path)
+                    found[name] = await response.json()
+                    self.assertEqual(response.status, 200, found[name])
+            return {
+                "totals": found["totals"]["total"][node],
+                "heard": [(item["node"], item["heard_on"]) for item in found["heard"]["items"]],
+                "sessions": sorted((item["node"], item["remote"], item["active"]) for item in found["sessions"]["items"]
+                                   if node in (item["node"], item["remote"])),
+            }
+        finally:
+            history.close()
+            totals.close()
+            sessions.close()
+
+
+class RenameTests(RenameCase):
+    async def test_a_renamed_nodes_history_reaches_each_client_as_limited_allows(self):
+        self.seed()
+        self.assertEqual(self.rename("--rename", f"{MESA}={RENUMBERED}")[0], 0)
+        status, heard = await self.ask(f"/api/heard?nodes={RENUMBERED}")
+        self.assertEqual(status, 200, heard)
+        self.assertEqual([(item["node"], item["heard_on"]) for item in heard["items"]], [(RENUMBERED, [RENUMBERED, HUB])])
+        # Connection history needs a login with limited; a viewer gets the renamed sessions.
+        self.assertEqual((await self.ask("/api/sessions"))[0], 401)
+        status, body = await self.ask("/api/sessions", role="viewer")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(sorted((item["node"], item["remote"]) for item in body["items"]),
+                         [(RENUMBERED, "1981"), (HUB, RENUMBERED)])
+
+    async def test_the_old_numbers_history_is_served_under_the_new_one(self):
+        self.seed()
+        before = await self.served(MESA)
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}")
+        self.assertEqual(code, 0, output)
+        after = await self.served(RENUMBERED)
+        self.assertEqual((after["totals"]["keyups"], after["totals"]["talk_seconds"], after["totals"]["qsos"]), (3, 20.0, 1))
+        self.assertEqual(after["totals"], before["totals"])
+        # Its own key-up, heard on the hub too.
+        self.assertEqual(after["heard"], [(RENUMBERED, [RENUMBERED, HUB])])
+        # Sessions on it, and the hub's link to it, which was open under the old number and ends there.
+        self.assertEqual(before["sessions"], [(MESA, "1981", False), (HUB, MESA, True)])
+        self.assertEqual(after["sessions"], [(RENUMBERED, "1981", False), (HUB, RENUMBERED, False)])
+        old = await self.served(MESA)
+        self.assertEqual((old["totals"]["keyups"], old["totals"]["qsos"], old["heard"], old["sessions"]), (0, 0, [], []))
+
+    async def test_refused_when_the_new_number_has_records_unless_told_to_merge(self):
+        self.seed()
+        # The service already ran a day under the new number.
+        self.seed(RENUMBERED, "2026-12-03", AT + 86400, keyups=2, talk_seconds=5.0, qsos=0)
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}")
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"{RENUMBERED} already has records", output)
+        self.assertIn("give --merge", output)
+        self.assertEqual((await self.served(MESA))["totals"]["keyups"], 3)
+        self.assertEqual((await self.served(RENUMBERED))["totals"]["keyups"], 0)
+
+    async def test_a_merge_adds_the_history_to_the_new_numbers_and_reports_the_shared_days(self):
+        # Renumbered mid-day: both numbers have records on the same day.
+        self.seed(MESA, qso_longest_seconds=40.0, outside_talkers=2)
+        self.seed(RENUMBERED, keyups=2, talk_seconds=5.0, qsos=1, qso_longest_seconds=70.0, outside_talkers=1)
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}", "--merge")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Merge: daily totals on 1 day both numbers have ({DAY})", output)
+        served = await self.served(RENUMBERED)
+        self.assertEqual((served["totals"]["keyups"], served["totals"]["talk_seconds"], served["totals"]["qsos"]),
+                         (5, 25.0, 2))
+        body = await self.totals(DAY, DAY)
+        self.assertEqual(body["periods"][0]["nodes"][RENUMBERED]["keyups"], 5)
+        self.assertEqual(len(served["heard"]), 2)
+        self.assertEqual(len(served["sessions"]), 4)
+        old = await self.served(MESA)
+        self.assertEqual((old["totals"]["keyups"], old["heard"], old["sessions"]), (0, [], []))
+
+    async def test_a_dry_run_reports_the_rows_it_would_move_and_writes_nothing(self):
+        self.seed()
+        files = {path.name: path.read_bytes() for path in self.data.iterdir()}
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}", "--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Daily totals: 3 values on {MESA} (1 day, {DAY} to {DAY};", output)
+        self.assertIn(f"Last heard: 1 key-up on {MESA}, 1 key-up from {MESA} heard on other nodes.", output)
+        self.assertIn(f"Connection history: 1 session on {MESA}, 1 session of {MESA} linked into other nodes.", output)
+        self.assertIn(f"1 session still open under {MESA}", output)
+        self.assertIn("Dry run: nothing written.", output)
+        self.assertEqual({path.name: path.read_bytes() for path in self.data.iterdir()}, files)
+        self.assertEqual((await self.served(RENUMBERED))["totals"]["keyups"], 0)
+
+    async def test_a_dry_run_of_a_refused_rename_says_so(self):
+        self.seed()
+        self.seed(RENUMBERED, "2026-12-03", AT + 86400)
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}", "--dry-run")
+        self.assertEqual(code, 1, output)
+        self.assertIn("give --merge", output)
+
+    async def test_running_it_again_changes_nothing(self):
+        self.seed()
+        self.assertEqual(self.rename("--rename", f"{MESA}={RENUMBERED}")[0], 0)
+        before = await self.served(RENUMBERED)
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Nothing to move: no records under {MESA}.", output)
+        self.assertEqual(await self.served(RENUMBERED), before)
+
+    async def test_logs_imported_after_a_rename_fill_the_new_numbers_earlier_days(self):
+        self.seed()
+        self.assertEqual(self.rename("--rename", f"{MESA}={RENUMBERED}")[0], 0)
+        for day in ("20261201", "20261202"):
+            self.log(MESA, day, f"{day}090000,RXKEY,MAIN", f"{day}090005,RXUNKEY,MAIN")
+        code, output = self.run_import("--map", f"{MESA}={RENUMBERED}")
+        self.assertEqual(code, 0, output)
+        body = await self.totals("2026-12-01", DAY)
+        # The day before its first record is filled; the renamed day is left as it was.
+        self.assertEqual([period["nodes"][RENUMBERED]["keyups"] for period in body["periods"]], [1, 3])
+
+    async def test_refused_while_the_service_holds_the_stores(self):
+        self.seed()
+        held = hold_for_service(self.data)
+        try:
+            code, output = self.rename("--rename", f"{MESA}={RENUMBERED}")
+            self.assertEqual(code, 1)
+            self.assertIn("stop the service", output)
+            # A dry run only reads, so it may run beside the service.
+            self.assertEqual(self.rename("--rename", f"{MESA}={RENUMBERED}", "--dry-run")[0], 0)
+        finally:
+            os.close(held)
+        self.assertEqual((await self.served(MESA))["totals"]["keyups"], 3)
+
+    async def test_bad_options_are_refused(self):
+        self.seed()
+        self.archive.mkdir()
+        for options in (["--rename", f"{MESA}"], ["--rename", f"{MESA}={MESA}"], ["--rename", f"{MESA}=N0APP"],
+                        ["--rename", f"{MESA}={RENUMBERED},..2026-12-03"], ["--merge", str(self.archive)],
+                        ["--rename", f"{MESA}={RENUMBERED}", str(self.archive)],
+                        ["--rename", f"{MESA}={RENUMBERED}", "--map", f"1980={RIDGE}"], []):
+            with self.subTest(options=options):
+                self.assertEqual(self.rename(*options)[0], 2)
+        self.assertEqual((await self.served(MESA))["totals"]["keyups"], 3)
+
+    async def test_a_new_number_the_dashboard_doesnt_watch_is_named_in_the_report(self):
+        self.seed()
+        code, output = self.rename("--rename", f"{MESA}=1995")
+        self.assertEqual(code, 0, output)
+        self.assertIn("1995 isn't one of this dashboard's nodes", output)
+        self.assertEqual((await self.served(MESA))["totals"]["keyups"], 0)
+
+    async def test_nothing_to_move_on_a_fresh_data_folder(self):
+        code, output = self.rename("--rename", f"{MESA}={RENUMBERED}")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Nothing to move: no records under {MESA}.", output)
+        self.assertEqual(sorted(path.name for path in self.data.iterdir()), [])
+
+
+class HubRenameTests(RenameCase):
+    """The hub renumbered from 1993 to 1994."""
+
+    nodes = RENAME_NODES + "\n[1994]\nhost = hub.demo.invalid\nuser = demo\npass =\nrole = hub\nlabel = Hub\n"
+
+    async def test_a_merge_keeps_the_higher_of_each_days_highs(self):
+        totals = TotalsStore(self.data / "totals.db")
+        for node, (longest, talkers) in ((HUB, (40.0, 2)), ("1994", (70.0, 1))):
+            totals.add({(DAY, node, "qsos"): 1, (DAY, node, "transmissions"): 4})
+            totals.raise_to({(DAY, node, "qso_longest_seconds"): longest, (DAY, node, "outside_talkers"): talkers})
+        totals.close()
+        code, output = self.rename("--rename", f"{HUB}=1994", "--merge")
+        self.assertEqual(code, 0, output)
+        served = (await self.served("1994"))["totals"]
+        self.assertEqual({metric: served[metric] for metric in ("qsos", "transmissions", "qso_longest_seconds",
+                                                                 "outside_talkers_peak")},
+                         {"qsos": 2, "transmissions": 8, "qso_longest_seconds": 70.0, "outside_talkers_peak": 2})
+        self.assertEqual((await self.served(HUB))["totals"]["qsos"], 0)
+
+
+class StockSiteRenameTests(RenameCase):
+    """A site with no roles: the same rename, on the stock demo's numbers."""
+
+    nodes = STOCK_NODES + "\n[1996]\nhost = demo.invalid\nuser = demo\npass =\n"
+
+    async def test_a_site_without_roles_renames_the_same_way(self):
+        totals = TotalsStore(self.data / "totals.db")
+        totals.add({(DAY, "1999", "keyups"): 4, (DAY, "1999", "talk_seconds"): 12.0})
+        totals.close()
+        history = HistoryStore(self.data / "history.db")
+        history.add(Keyup(node="1999", source=LOCAL, desc=LOCAL_DESC, started=AT, ended=AT + 3))
+        history.close()
+        code, output = self.rename("--rename", "1999=1996")
+        self.assertEqual(code, 0, output)
+        served = await self.served("1996")
+        self.assertEqual((served["totals"]["keyups"], served["totals"]["talk_seconds"]), (4, 12.0))
+        self.assertEqual(served["heard"], [("1996", ["1996"])])
+        old = await self.served("1999")
+        self.assertEqual((old["totals"]["keyups"], old["heard"]), (0, []))
+
+
+class RenamedColumnsTests(unittest.TestCase):
+    """A rename moves every column of node numbers in the stores; a column it doesn't list would keep the old number."""
+
+    NODE_COLUMNS = {"node", "source", "remote", "target"}
+
+    def test_every_node_number_column_in_the_stores_is_one_a_rename_moves(self):
+        found = set()
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            # The stores make their tables as the service does.
+            for store in (HistoryStore(data / HISTORY_DB), TotalsStore(data / TOTALS_DB), SessionStore(data / SESSIONS_DB)):
+                store.close()
+            for file in (HISTORY_DB, TOTALS_DB, SESSIONS_DB):
+                with contextlib.closing(sqlite3.connect(data / file)) as db:
+                    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+                        found |= {(file, table, row[1]) for row in db.execute(f"PRAGMA table_info({table})")
+                                  if row[1] in self.NODE_COLUMNS}
+        # The old number's air-time reading is deleted rather than moved: the new number's counters are its own.
+        dropped = {(TOTALS_DB, "airtime", "node")}
+        self.assertLessEqual(dropped, found)
+        self.assertEqual(found - dropped, {(spec.file, spec.table, spec.column) for spec in RENAMED})
+
