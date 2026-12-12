@@ -1,3 +1,28 @@
+sm-elite (0.2.24+fork12) unstable; urgency=medium
+
+  * New: repeater tiles show four figures, one per line: Overs, Kerchunks,
+    Heard (the repeater's RF input talk time, called talk before) and On air
+    (transmitter time from app_rpt's own counter, the Stats page's Air
+    time). A repeater carrying a net now reads busy even when nobody keys it
+    locally. The name and node number sit on separate lines, and every tile
+    is the same height. On air updates once a minute.
+  * New: a tile's Move and Disconnect are in a menu (⋯) on the tile. Who may
+    use them is unchanged.
+  * New setting: net_minutes in [history] (default 30). A QSO lasting at
+    least that long counts as a net, shown apart from QSOs: "2 QSOs ·
+    1 net". The hub card, the Stats page (with Nets by day) and the
+    repeaters' figures all count the same way. Days counted before this
+    release keep their long QSOs as QSOs.
+  * Every popup now has a ✕ in the top right and closes on a click outside
+    or Escape, with focus going back to what opened it. A popup with typed,
+    unsaved input ignores a click outside. Escape also closes open menus.
+  * New: on sites with node roles, Last heard takes the whole right column.
+    Find a node and Favorites move into a drawer opened from the header's
+    "Find & favorites" button, which shows a dot while a favorite is busy.
+  * Sites without node roles see no change apart from the popups.
+
+ -- Cody Anderson <cody@arakasi.net>  Sat, 12 Dec 2026 07:52:03 -0700
+
 sm-elite (0.2.24+fork11) unstable; urgency=medium
 
   * New: on sites with node roles, links are classed by direction. A link a
