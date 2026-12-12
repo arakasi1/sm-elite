@@ -1,3 +1,15 @@
+sm-elite (0.2.24+fork14) unstable; urgency=medium
+
+  * New: on sites with node roles, Last heard fills its column. Settings,
+    Display, Last heard rows has a new choice, Fit the column, which is the
+    default there: it lists as many rows as fit beside the hub cards and
+    adjusts as they grow or shrink. A phone shows 10 rows. Browsers that
+    chose 10, 25 or 50 keep it; one showing 5 switches to Fit (choose 5
+    again to keep it).
+  * Sites without node roles see no change.
+
+ -- Cody Anderson <cody@arakasi.net>  Sat, 12 Dec 2026 08:35:37 -0700
+
 sm-elite (0.2.24+fork13) unstable; urgency=medium
 
   * Keyboard: when you can control a node, every node you can click into
