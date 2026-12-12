@@ -2,7 +2,7 @@
 
 The first visit asks for the admin account (see [Install](install.md) for the setup code). After that there are three roles:
 
-- **Viewers** watch the node cards and last heard. Find a node and Favorites are for operators and admins, so viewers and visitors who are not signed in do not see them.
+- **Viewers** watch the node cards and last heard. Find a node and Favorites (on a site with node roles, in the header's [Find & favorites](fork-features.md#find--favorites-drawer) drawer) are for operators and admins, so viewers and visitors who are not signed in do not see them.
 - **Operators** also control nodes, optionally limited to certain node numbers, and get Announce, Schedule, Who can connect, DVSwitch, and the System page.
 - **Admins** also manage users and the [admin tools](admin.md).
 

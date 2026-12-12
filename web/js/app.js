@@ -867,6 +867,7 @@ function renderFavorites() {
   }
   table.append(body);
   host.append(table);
+  paintDrawer(); // Fork feature (Find & favorites drawer): js/drawer.js
 }
 
 function compareFav(a, b) {
@@ -925,6 +926,7 @@ function paintStats(stat) {
   state.stats.set(stat.node, stat);
   const row = document.querySelector(`#favorites tr[data-node="${nodeAttr(stat.node)}"]`);
   applyStat(row, stat);
+  paintDrawer(); // Fork feature (Find & favorites drawer): js/drawer.js
   const line = $("scan-line");
   if (line && !stat.error) {
     const hot = stat.tx_pct > 5 ? ` · Tx ${stat.tx_pct}%` : "";
@@ -1296,6 +1298,7 @@ function liveSeconds(entry) {
 function renderHeard() {
   const host = $("heard");
   host.hidden = !state.heardEnabled;
+  document.body.classList.toggle("heard-off", !state.heardEnabled); // Fork feature (Find & favorites drawer): css/drawer.css
   if (!state.heardEnabled) return;
   host.replaceChildren();
   const title = document.createElement("h2");
@@ -3386,6 +3389,7 @@ async function boot() {
   wireAlerts();
   wireSessions(); // Fork feature (connection history)
   wireStatsPage(); // Fork feature (stats page)
+  wireDrawer(); // Fork feature (Find & favorites drawer): js/drawer.js
   if (state.boot.needs_setup) $("setup-dialog").showModal();
   // A logged-out page on a login-only site would only be refused; login reloads the page.
   if (state.boot.public !== "none" || state.boot.user) connectSocket();

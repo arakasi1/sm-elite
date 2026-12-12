@@ -10,12 +10,13 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="theme-color" content="#10161c">
   <link rel="stylesheet" href="css/app.css">
-  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, stats page, popup close): their stylesheets -->
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, stats page, popup close, Find & favorites drawer): their stylesheets -->
   <link rel="stylesheet" href="css/network.css">
   <link rel="stylesheet" href="css/verbs.css">
   <link rel="stylesheet" href="css/advanced.css">
   <link rel="stylesheet" href="css/stats.css">
   <link rel="stylesheet" href="css/popups.css">
+  <link rel="stylesheet" href="css/drawer.css">
   <script src="js/theme.js"></script>
 </head>
 <body>
@@ -36,6 +37,8 @@
       <!-- Fork feature (connection history, stats page) -->
       <button id="sessions-btn" type="button" class="ghost" hidden>Connections</button>
       <button id="stats-btn" type="button" class="ghost" hidden>Stats</button>
+      <!-- Fork feature (Find & favorites drawer): js/drawer.js -->
+      <button id="drawer-btn" type="button" class="ghost" hidden>Find &amp; favorites<span id="drawer-dot" class="drawer-dot" role="img" aria-label="(a favorite is busy)" title="A favorite is busy" hidden></span></button>
       <details class="menu" id="settings-menu">
         <summary>Settings</summary>
         <div class="menu-panel" role="menu">
@@ -95,6 +98,11 @@
     <span class="key linked">Connected</span>
     <span class="key keyed">Transmitting</span>
   </footer>
+
+  <!-- Fork feature (Find & favorites drawer): js/drawer.js moves Find a node and Favorites in here on a site with node roles. -->
+  <dialog id="drawer" class="drawer" aria-labelledby="drawer-title">
+    <h2 id="drawer-title">Find &amp; favorites</h2>
+  </dialog>
 
   <dialog id="login-dialog">
     <form id="login-form" method="dialog">
@@ -523,13 +531,14 @@
     <pre id="result-body"></pre>
   </dialog>
 
-  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, connection history, stats page, popup close): their scripts -->
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, connection history, stats page, popup close, Find & favorites drawer): their scripts -->
   <script src="js/popups.js"></script>
   <script src="js/network.js"></script>
   <script src="js/verbs.js"></script>
   <script src="js/advanced.js"></script>
   <script src="js/sessions.js"></script>
   <script src="js/statspage.js"></script>
+  <script src="js/drawer.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

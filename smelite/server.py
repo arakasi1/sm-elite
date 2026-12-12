@@ -345,8 +345,8 @@ async def icon(request: web.Request) -> web.StreamResponse:
 # (manager verbs) verbs.js and verbs.css its controls; (connection history) sessions.js its page;
 # (stats page) statspage.js and stats.css; (popup close) popups.js and popups.css.
 ASSETS = (
-    "js/theme.js", "js/popups.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/sessions.js", "js/statspage.js", "js/app.js",
-    "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css", "css/stats.css", "css/popups.css",
+    "js/theme.js", "js/popups.js", "js/network.js", "js/verbs.js", "js/advanced.js", "js/sessions.js", "js/statspage.js", "js/drawer.js", "js/app.js",
+    "css/app.css", "css/network.css", "css/verbs.css", "css/advanced.css", "css/stats.css", "css/popups.css", "css/drawer.css",
 )
 
 
