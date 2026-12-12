@@ -226,3 +226,13 @@ Each repeater's tile, and its full card when one shows, has a small dot for the 
 - **Hub demo:** Ridge Hill is green, Mesa Peak amber (its temperature is published in °F), and Valley red (high load on one core, and a nearly full disk). Canyon Point publishes nothing and has no dot. The stock demo has no roles, so it shows none.
 
 See [Node status block](node-status.md) for the limits.
+
+## Links to AllStarLink stats and the bubble chart (general change)
+
+Each AllStar node number on the page has two small links beside it: **stats**, AllStarLink's page for the node with its live connections (`https://stats.allstarlink.org/stats/<node>`), and **map**, AllStarLink's bubble chart of everything linked to it (`https://stats.allstarlink.org/stats/<node>/networkMap`). The link map on a node card draws only direct links, so the bubble chart is how to see the network behind a net.
+
+- **Where:** hub card rows, a node card's connection table, and the From (or Node) column of Last heard.
+- **Plain links:** they open in a new tab (`rel="noopener"`) in the visitor's own browser. The dashboard fetches nothing from the internet and the page's content security policy is unchanged.
+- **Only real nodes:** an entry that isn't a number, such as an app user's callsign, gets no links.
+- **Who sees them:** everyone, including people who aren't logged in with `public = limited`, since the stats are public data. The server sends nothing new.
+- **Settings:** none. This is a general change, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions").

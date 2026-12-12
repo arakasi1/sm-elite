@@ -607,7 +607,10 @@ function renderSnapshot(snap) {
       body.append(row);
     }
     const cells = row.children;
-    cells[0].textContent = conn.node;
+    if (cells[0].dataset.id !== String(conn.node)) { // Fork feature (stats links): built once per row
+      cells[0].dataset.id = String(conn.node);
+      cells[0].replaceChildren(String(conn.node), ...statsLinks(conn.node));
+    }
     cells[1].replaceChildren(...labelled(conn.node, conn.desc || "")); // Fork feature (node roles)
     cells[2].textContent = clock(conn.since_unkey);
     cells[3].textContent = conn.elapsed || "";
@@ -1337,7 +1340,7 @@ function renderHeard() {
       node.textContent = "RF";
       node.className = "muted";
     } else {
-      node.textContent = nodeName(entry.source); // Fork feature (node roles)
+      node.replaceChildren(nodeName(entry.source), ...statsLinks(entry.source)); // Fork feature (node roles, stats links)
       node.className = "node";
       node.addEventListener("click", () => chooseTarget(entry.source));
     }
@@ -1394,7 +1397,7 @@ function heardOriginCells(entry) {
     link.className = "node";
     link.textContent = nodeName(entry.source);
     link.addEventListener("click", () => chooseTarget(entry.source));
-    from.append(link);
+    from.append(link, ...statsLinks(entry.source)); // Fork feature (stats links)
     if (entry.desc) {
       const quiet = document.createElement("span");
       quiet.className = "muted";

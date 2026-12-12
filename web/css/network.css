@@ -230,3 +230,8 @@
 @media (prefers-reduced-motion: reduce) {
   dialog.verb-picker[open] { animation: none; }
 }
+
+/* Fork feature (stats links): small links to AllStarLink's stats page and bubble chart. */
+.stats-links { font-size: 0.72em; white-space: nowrap; }
+.stats-link { color: var(--muted, inherit); text-decoration: underline dotted; }
+.stats-link:hover { text-decoration: underline; }

@@ -336,6 +336,37 @@ function outsideName(id, desc) {
   return CALLSIGN.test(call) ? [id, call] : [id];
 }
 
+// Fork feature (stats links): small links from a node number to AllStarLink's stats page and
+// bubble chart of the whole linked tree. Plain links, so the dashboard fetches nothing. Only a
+// numeric id is an AllStar node; an app user's callsign has no stats page, so it gets no links.
+const STATS_BASE = "https://stats.allstarlink.org/stats/";
+
+function statsLinks(id) {
+  const text = String(id);
+  if (!/^\d+$/.test(text)) return [];
+  const make = (label, path, title) => {
+    const link = document.createElement("a");
+    link.className = "stats-link";
+    link.href = `${STATS_BASE}${text}${path}`;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = label;
+    link.title = title;
+    // The row or cell underneath puts the node in Target on a click; a link only opens its page.
+    link.addEventListener("click", (event) => event.stopPropagation());
+    link.addEventListener("dblclick", (event) => event.stopPropagation());
+    return link;
+  };
+  const box = document.createElement("span");
+  box.className = "stats-links";
+  box.append(
+    make("stats", "", `AllStarLink's page for node ${text}, with its live connections`),
+    " ",
+    make("map", "/networkMap", `AllStarLink's bubble chart of everything linked to node ${text}`),
+  );
+  return [" ", box];
+}
+
 function renderHubRow(card, hub, conn) {
   const id = String(conn.node);
   const kind = networkRole(id) || "outside";
@@ -376,9 +407,9 @@ function renderHubRow(card, hub, conn) {
     } else if (conn.desc) {
       parts.push(` · ${conn.desc}`);
     }
-    who.replaceChildren(...parts);
+    who.replaceChildren(...parts, ...statsLinks(id)); // Fork feature (stats links)
   } else {
-    who.replaceChildren(...labelled(id, id));
+    who.replaceChildren(...labelled(id, id), ...statsLinks(id)); // Fork feature (stats links)
   }
   const unusual = [conn.state, conn.mode]
     .filter((value) => value && value !== USUAL_STATE && value !== USUAL_MODE)
