@@ -1354,7 +1354,7 @@ function renderHeard() {
   const thead = document.createElement("thead");
   thead.append(head);
   const body = document.createElement("tbody");
-  for (const entry of [...live, ...done].slice(0, display.heardRows)) {
+  for (const entry of [...live, ...done].slice(0, heardLimit())) { // Fork feature (heard fit)
     const row = document.createElement("tr");
     if (entry.live) row.className = "keyed";
     const when = document.createElement("td");
@@ -1387,6 +1387,51 @@ function renderHeard() {
   }
   table.append(thead, body);
   host.append(table);
+  if (heardFits()) fitHeard(host, body); // Fork feature (heard fit)
+}
+
+// Fork feature (heard fit): "fit" lists as many whole rows as the Last heard column has room for.
+// It is the default on a site with node roles, where Last heard has the right column to itself
+// (js/drawer.js); stock sites keep 5. The column takes its height from the hub cards beside it
+// (css/drawer.css), so up to 50 rows are drawn and the ones that don't fit are dropped.
+function heardRows() {
+  return display.heardRows ?? (state.boot?.network ? "fit" : 5);
+}
+
+function heardFits() {
+  return heardRows() === "fit" && drawerLayout() && matchMedia("(min-width: 981px)").matches;
+}
+
+function heardLimit() {
+  if (heardRows() !== "fit") return heardRows();
+  return heardFits() ? 50 : 10; // a phone's single column has no height to fill
+}
+
+function fitHeard(host, body) {
+  document.body.classList.add("heard-fit");
+  const limit = host.getBoundingClientRect().bottom - parseFloat(getComputedStyle(host).paddingBottom);
+  const rows = [...body.rows];
+  let keep = rows.length;
+  while (keep > 1 && rows[keep - 1].getBoundingClientRect().bottom > limit) keep -= 1;
+  for (const row of rows.slice(keep)) row.remove();
+}
+
+// The column's height changes as hub cards gain or lose rows and as the window resizes.
+// Drawing the list again doesn't change it, so this can't loop.
+function watchHeardFit() {
+  let height = 0;
+  let queued = false;
+  new ResizeObserver(([entry]) => {
+    const now = Math.round(entry.contentRect.height);
+    if (now === height || queued) return;
+    height = now;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      document.body.classList.toggle("heard-fit", heardFits());
+      renderHeard();
+    });
+  }).observe($("heard"));
 }
 
 // Fork feature (last heard by origin): each row is one transmission, at its origin,
@@ -1489,15 +1534,17 @@ const DISPLAY_PARTS = [
   ]],
 ];
 const CONTROL_PARTS = new Set(["finder", "favorites"]); // Fork feature (side panel order)
-const HEARD_ROWS = [5, 10, 25, 50];
-// hideKerchunks: Fork feature (last heard by origin)
-const display = { hidden: new Set(), heardRows: 5, tempUnit: "F", hideKerchunks: false };
+const HEARD_ROWS = ["fit", 5, 10, 25, 50]; // Fork feature (heard fit): "fit"
+// hideKerchunks: Fork feature (last heard by origin); heardRows null: the site's default (heardRows())
+const display = { hidden: new Set(), heardRows: null, tempUnit: "F", hideKerchunks: false };
 
 function loadDisplay() {
   try {
     const saved = JSON.parse(localStorage.getItem(DISPLAY_KEY) || "{}");
     display.hidden = new Set(Array.isArray(saved.hidden) ? saved.hidden : []);
-    if (HEARD_ROWS.includes(saved.heardRows)) display.heardRows = saved.heardRows;
+    // Fork feature (heard fit): older pages saved the default 5 with any Display change, so a 5
+    // without heardRowsSet wasn't chosen and means the site's default; 10, 25 and 50 were.
+    if (HEARD_ROWS.includes(saved.heardRows) && (saved.heardRowsSet || saved.heardRows !== 5)) display.heardRows = saved.heardRows;
     if (saved.tempUnit === "C" || saved.tempUnit === "F") display.tempUnit = saved.tempUnit;
     display.hideKerchunks = saved.hideKerchunks === true; // Fork feature (last heard by origin)
   } catch {
@@ -1510,6 +1557,7 @@ function saveDisplay() {
   localStorage.setItem(DISPLAY_KEY, JSON.stringify({
     hidden: [...display.hidden],
     heardRows: display.heardRows,
+    heardRowsSet: display.heardRows !== null, // Fork feature (heard fit)
     tempUnit: display.tempUnit,
     hideKerchunks: display.hideKerchunks, // Fork feature (last heard by origin)
   }));
@@ -1556,7 +1604,9 @@ function openDisplay() {
     }
     host.append(set);
   }
-  $("display-heard-rows").value = String(display.heardRows);
+  // Fork feature (heard fit): Fit is offered where Last heard has a column to fill.
+  $("display-heard-rows").querySelector('option[value="fit"]').hidden = !state.boot?.network;
+  $("display-heard-rows").value = String(heardRows());
   $("display-temp-unit").value = display.tempUnit;
   $("display-hide-kerchunks").checked = display.hideKerchunks; // Fork feature (last heard by origin)
   $("display-dialog").showModal();
@@ -1566,7 +1616,9 @@ function wireDisplay() {
   $("display-btn").addEventListener("click", openDisplay);
   // Fork feature (popup close): no Done button; js/popups.js closes the dialog.
   $("display-heard-rows").addEventListener("change", (event) => {
-    display.heardRows = Number(event.target.value) || 5;
+    const value = event.target.value;
+    display.heardRows = value === "fit" ? "fit" : Number(value) || 5; // Fork feature (heard fit)
+    document.body.classList.toggle("heard-fit", heardFits());
     saveDisplay();
   });
   $("display-temp-unit").addEventListener("change", (event) => {
@@ -3409,6 +3461,7 @@ async function boot() {
   wireSessions(); // Fork feature (connection history)
   wireStatsPage(); // Fork feature (stats page)
   wireDrawer(); // Fork feature (Find & favorites drawer): js/drawer.js
+  if (drawerLayout()) watchHeardFit(); // Fork feature (heard fit)
   if (state.boot.needs_setup) $("setup-dialog").showModal();
   // A logged-out page on a login-only site would only be refused; login reloads the page.
   if (state.boot.public !== "none" || state.boot.user) connectSocket();

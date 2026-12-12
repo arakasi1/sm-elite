@@ -1,6 +1,6 @@
 # Last heard
 
-Last heard lists who keyed up, where, and for how long. It needs `[history] enabled = yes` (the default); entries are kept for `keep_days` (default 90). Each browser picks how many rows it shows under **Settings**, then **Display**.
+Last heard lists who keyed up, where, and for how long. It needs `[history] enabled = yes` (the default); entries are kept for `keep_days` (default 90). Each browser picks how many rows it shows under **Settings**, then **Display**: 5, 10, 25 or 50, or, on a site with [node roles](configuration.md#node-roles-labels-and-operators), **Fit the column**, the default there, which lists as many rows as fit beside the hub cards. Other sites default to 5.
 
 ## One row per transmission
 

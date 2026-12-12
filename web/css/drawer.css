@@ -42,6 +42,10 @@ dialog.drawer[open] { animation: drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1); 
    heard-off is set once the page knows the log is off (renderHeard), not while it loads. */
 @media (min-width: 981px) {
   body.drawer-layout .side > #heard { flex: 1 0 auto; }
+  /* Fork feature (heard fit): the column takes its height from the page beside it, not from
+     Last heard's rows; js/app.js drops the rows that don't fit. */
+  body.drawer-layout.heard-fit .side { contain: size; min-height: 24rem; }
+  body.drawer-layout.heard-fit .side > #heard { flex: 1 1 0; min-height: 0; overflow: hidden; }
 }
 body.drawer-layout:is(.heard-off, .hide-heard) .layout:not(:has(#voters:not([hidden]))),
 body.drawer-layout:is(.heard-off, .hide-heard).hide-voters .layout { grid-template-columns: 1fr; }
