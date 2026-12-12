@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import archive
 from .actions import ActionLog
 from .astdb import NodeDirectory
 from .auth import AuthStore
@@ -38,6 +39,10 @@ def config_path(explicit: str | None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    # Fork feature (import-archive): a command of its own, with its own options.
+    if argv[:1] == [archive.COMMAND]:
+        return archive.main(argv[1:], config_path)
     parser = argparse.ArgumentParser(description="SM-Elite AllStar dashboard")
     parser.add_argument("--config", help="path to smelite.ini")
     parser.add_argument("--demo", action="store_true", help="run with synthetic nodes and no Asterisk")
@@ -61,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
             NodeConfig(node="1998", host="demo", port=0, user="demo", password="", voters=["1998"], label="Demo repeater"),
             NodeConfig(node="1999", host="demo", port=0, user="demo", password="", label="Second demo"),
         ]
+    # Fork feature (import-archive): hold the stores until exit, so an import can't write while the service runs.
+    # The lock lasts while its descriptor is open, so the descriptor is left open on purpose for the life of the process.
+    archive.hold_for_service(settings.data_dir)
     directory = NodeDirectory(
         settings.astdb_file,
         settings.private_db,

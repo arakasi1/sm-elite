@@ -166,6 +166,13 @@ class TotalsStore(SQLiteStore):
                 [(day, node, metric, value) for (node, metric), value in values.items() if value and metric not in keep],
             )
 
+    def first_days(self, metrics: Sequence[str]) -> dict[str, str]:
+        """Each node's earliest day with a value for any of ``metrics`` (import-archive fills only the days before it)."""
+        marks = ",".join("?" for _ in metrics)
+        rows = self._db.execute(f"SELECT node, MIN(day) AS first FROM daily WHERE metric IN ({marks}) GROUP BY node",
+                                tuple(metrics))
+        return {row["node"]: row["first"] for row in rows}
+
     def rows(self, first: str, last: str) -> list[tuple[str, str, str, float]]:
         """Every (day, node, metric, value) from ``first`` to ``last`` inclusive."""
         return [

@@ -237,3 +237,11 @@ Each AllStar node number on the page has two small links beside it: **stats**, A
 - **Only real nodes:** an entry that isn't a number, such as an app user's callsign, gets no links.
 - **Who sees them:** everyone, including people who aren't logged in with `public = limited`, since the stats are public data. The server sends nothing new.
 - **Settings:** none. This is a general change, so it applies to every site (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions").
+
+## Import app_rpt's activity logs
+
+A command, `python3 -m smelite import-archive <folder>`, reads app_rpt's activity logs (`archivedir`: `<folder>/<node>/YYYYMMDD.txt`) into the daily totals, so the days before the dashboard was installed show on the Stats page. Each node's own key-ups (`RXKEY,MAIN` to `RXUNKEY,MAIN`) become its key-ups, kerchunks (by the live kerchunk rule) and talk time for the day they started. It fills only the days before the first day the totals hold for each node, never today, so running it again changes nothing. `--map OLD=NEW,FROM..TO` counts a renumbered node's old logs under its new number for the days given, and `--dry-run` prints what would be imported and writes nothing. Lines it can't read, and events it doesn't import, are skipped and counted in its report.
+
+- **Turn it on:** nothing to set: it does nothing until you run it. Stop the service first and run it as the service's user. It refuses to run while the service or another import holds the stores, which the service now holds (shared) while it runs; a service started during an import waits for it to finish.
+- **Not imported:** air time, links, link key-ups, and hubs' transmissions and QSOs.
+- **Settings:** none. It reads `[history] timezone` and `kerchunk_seconds` like the live counts. See [Import app_rpt's activity logs](import-archive.md).
