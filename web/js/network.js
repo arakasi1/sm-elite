@@ -425,9 +425,9 @@ function renderHubRow(card, hub, conn) {
     } else if (conn.desc) {
       parts.push(` · ${conn.desc}`);
     }
-    who.replaceChildren(...parts, ...statsLinks(id)); // Fork feature (stats links)
+    who.replaceChildren(...pickTarget(...parts), ...statsLinks(id)); // Fork feature (stats links); fix (keyboard targets)
   } else {
-    who.replaceChildren(...labelled(id, id), ...statsLinks(id)); // Fork feature (stats links)
+    who.replaceChildren(...pickTarget(...labelled(id, id)), ...statsLinks(id)); // Fork feature (stats links); fix (keyboard targets)
   }
   const unusual = [conn.state, conn.mode]
     .filter((value) => value && value !== USUAL_STATE && value !== USUAL_MODE)

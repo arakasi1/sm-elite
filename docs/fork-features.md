@@ -331,3 +331,14 @@ During a net Last heard is the panel people watch, but Find a node and Favorites
 - **Who sees it:** the same people who saw the two panels: operators and admins. Viewers and people who aren't logged in get no button and no dot, under any `public` setting, and the page receives nothing it didn't before. **Display** still hides either panel; hiding both hides the button, and hiding Favorites hides the dot.
 - **Turn it on:** give nodes a `role` in `nodes.ini`; there is no setting. A site with no roles keeps today's right column.
 - **Hub demo:** log in as an operator or admin and the header shows **Find & favorites**; the demo's favorites include busy ones, so the dot is on.
+
+## Accessibility pass (general fix)
+
+An audit against WCAG 2.2 AA found controls the keyboard couldn't reach, a screen reader reading timers nonstop, a few colours below contrast, and a stock page wider than a phone. These fixes reach every site.
+
+- **Keyboard:** for an operator, a node you can click into Target (a node card's link rows, hub card rows, Last heard, Find a node and Favorites) is a button, so Tab reaches it and Enter puts it in Target. Double-click to connect or disconnect stays mouse-only; from the keyboard, use the control bar's Connect and Disconnect once the node is in Target. Favorites' column headers are buttons too, and the sorted one tells a screen reader its order. Someone who can't control a node sees plain text as before.
+- **Screen readers:** the node cards are no longer a live region, so their timers aren't read out every second; results and alerts still come through the toasts. On a site with node roles, the repeater tiles sit under a "Repeaters" heading only a screen reader hears.
+- **Focus:** every control the keyboard reaches shows a ring in the theme's accent colour.
+- **Size and contrast:** tags (Club, Partner, kerchunk, app, site tags) and the stats and map links are at least 11 px, and each link is a 24 px target. On a touch screen the node buttons and the status pill are taller. A transmitting row's amber tint is lighter, so its text reads at 5:1, and the key's Favorite activity label is mixed toward the text colour. Upstream's built-in themes are unchanged: the Light theme's status colours are still faint on white, so a light-page site should use Daylight.
+- **Phone width:** under 980 px a full node card's table (stock sites' seven columns) scrolls inside the card instead of widening the whole page. Sites with node roles already did this.
+- **Turn it on:** nothing to set. This is a general fix (see [ADR 0003](adr/0003-fork-features-are-opt-in-and-general.md), "Exceptions"), so it reaches every site, with or without node roles.

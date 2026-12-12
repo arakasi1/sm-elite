@@ -21,6 +21,12 @@
 }
 
 * { box-sizing: border-box; }
+/* Fork fix (focus ring): one ring in the theme's accent on everything the keyboard reaches. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -353,8 +359,8 @@ table.heard td.hub { white-space: nowrap; } /* Fork feature (last heard by origi
 .card .hubs.none { color: var(--danger); font-weight: 700; }
 .card h2 .sub { font-weight: 400; color: var(--muted); }
 /* Fork feature (last heard by origin): a short local key-up. */
-.kerchunk-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.72em; color: var(--muted); vertical-align: 0.1em; }
-.op-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.72em; font-weight: 700; vertical-align: 0.1em; }
+.kerchunk-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.8em; color: var(--muted); vertical-align: 0.1em; }
+.op-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.8em; font-weight: 700; vertical-align: 0.1em; }
 /* Fork fix (quiet status block): a real alert is a badge beside the card title. */
 .alert-badge {
   margin-right: auto;
@@ -374,7 +380,7 @@ table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 th, td { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; font-size: 0.75rem; cursor: pointer; }
 tr.keyed td {
-  background: color-mix(in srgb, var(--keyed) 24%, transparent);
+  background: color-mix(in srgb, var(--keyed) 16%, transparent); /* Fork fix (contrast): 24% left amber text at 4.4:1 */
   color: var(--keyed);
   font-weight: 650;
 }
@@ -382,6 +388,12 @@ tr.keyed td.node { color: var(--keyed); font-weight: 700; }
 tr.connecting td { color: var(--muted); }
 tr.selected td { outline: 1px solid var(--accent); }
 td.node { color: var(--accent); cursor: pointer; }
+/* Fork fix (keyboard targets): node and sort buttons look like the text they replace. */
+button.pick, th button.sort {
+  background: none; border: 0; border-radius: 3px; padding: 0; margin: 0;
+  color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+}
+body.touch button.pick, body.touch th button.sort { min-height: 0; font-size: inherit; }
 td.node.linked { color: var(--linked); font-weight: 700; }
 .swatch {
   display: inline-block;
@@ -403,7 +415,7 @@ td.node.linked { color: var(--linked); font-weight: 700; }
 .legend .network { color: var(--network); }
 .legend .telemetry { color: var(--telemetry); }
 .legend .playback { color: var(--playback); }
-.legend .heat { color: var(--heat); }
+.legend .heat { color: color-mix(in srgb, var(--heat) 75%, var(--text)); } /* Fork fix (contrast): --heat alone is 3.7:1 */
 .legend .linked { color: var(--linked); }
 .legend .keyed { color: var(--keyed); }
 .voter { margin: 0.45rem 0 0.7rem; }
@@ -464,6 +476,8 @@ body.hide-finder.hide-heard.hide-favorites.hide-voters .layout .side { display: 
 body.touch button, body.touch input, body.touch select { min-height: 2.8rem; font-size: 1.05rem; }
 body.touch .card, body.touch .panel { font-size: 1.05rem; }
 body.touch table { font-size: 1rem; }
+/* Fork fix (target size): node buttons and the status pill are 23 px tall; on a touch screen, thumb-sized. */
+@media (pointer: coarse) { .node-nav button, .menu > summary.pill { min-height: 2.25rem; } }
 
 @media (max-width: 980px) {
   .layout { grid-template-columns: 1fr; }

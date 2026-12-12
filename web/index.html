@@ -67,9 +67,12 @@
   <nav id="node-nav" class="node-nav" aria-label="Nodes"></nav>
   <section id="control" class="control" aria-label="Node control"></section>
   <main class="layout">
-    <section id="nodes" class="nodes" aria-live="polite">
+    <!-- Fork fix (quiet grid): no aria-live here; its timers change every second, so a screen reader
+         would read them nonstop. Results and alerts are announced by #toasts. -->
+    <section id="nodes" class="nodes">
       <!-- Fork feature (repeater strip): filled by js/network.js when nodes have roles. -->
       <div id="network" class="network-view" hidden>
+        <h2 class="visually-hidden">Repeaters</h2> <!-- Fork fix (heading order): the tiles' h3s sit under it -->
         <div id="strip" class="strip" aria-label="Repeaters"></div>
         <div id="hub-cards" class="hub-cards"></div>
       </div>

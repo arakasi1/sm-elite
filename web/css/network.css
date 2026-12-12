@@ -177,13 +177,13 @@
   padding: 0 0.35rem;
   border: 1px solid var(--line);
   border-radius: 4px;
-  font-size: 0.72em;
+  font-size: 0.8em; /* Fork fix (type floor): 0.72em was 10px */
   font-weight: 700;
   color: var(--muted);
 }
 .hub-conns .conn-note { border-color: var(--keyed); color: var(--keyed); }
 /* Fork feature (link classes): a link's class, quiet except Linked, an outside node a hub is visiting. */
-.class-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.72em; color: var(--muted); vertical-align: 0.1em; white-space: nowrap; }
+.class-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.8em; color: var(--muted); vertical-align: 0.1em; white-space: nowrap; }
 .class-tag.class-linked { border-color: var(--accent); color: var(--accent); }
 /* An empty hub is one line: its name and "No connections". */
 .hub-card.hub-empty .on-air:not(.live), .hub-card.hub-empty .hub-conns { display: none; }
@@ -197,6 +197,12 @@
 @media (max-width: 980px) {
   .layout:has(#network:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   .layout:has(#network:not([hidden])) :is(.card, .side .panel) { overflow-x: auto; }
+}
+/* Fork fix (phone width): the stock page too; a full card's seven columns scroll inside the card
+   instead of widening the page. */
+@media (max-width: 980px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .layout :is(.card, .side .panel) { overflow-x: auto; }
 }
 
 /* Fork feature (phone layout): only for sites with node roles, so the stock page is unchanged.
@@ -254,6 +260,7 @@
 }
 
 /* Fork feature (stats links): small links to AllStarLink's stats page and bubble chart. */
-.stats-links { font-size: 0.72em; white-space: nowrap; }
-.stats-link { color: var(--muted, inherit); text-decoration: underline dotted; }
+.stats-links { font-size: 0.8em; white-space: nowrap; }
+/* Fork fix (target size): the padding is invisible but makes each link a 24 px target (WCAG 2.5.8). */
+.stats-link { padding: 7px 2px; color: var(--muted, inherit); text-decoration: underline dotted; }
 .stats-link:hover { text-decoration: underline; }

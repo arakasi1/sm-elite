@@ -486,6 +486,17 @@ function nodeTag(id) {
   return node?.operator || node?.site_tag || "";
 }
 
+// Fork fix (keyboard targets): for an operator, a node they can click into Target is a button,
+// so the keyboard reaches it too. Its click bubbles to the row or cell handler that does the work.
+function pickTarget(...content) {
+  if (!operator()) return content;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pick";
+  button.append(...content);
+  return [button];
+}
+
 // The label first and strong, then the operator tag, then the rest (number, node database text) quieter.
 function labelled(id, rest = "") {
   const label = nodeLabel(id);
@@ -626,7 +637,7 @@ function renderSnapshot(snap) {
     const cells = row.children;
     if (cells[0].dataset.id !== String(conn.node)) { // Fork feature (stats links): built once per row
       cells[0].dataset.id = String(conn.node);
-      cells[0].replaceChildren(String(conn.node), ...statsLinks(conn.node));
+      cells[0].replaceChildren(...pickTarget(String(conn.node)), ...statsLinks(conn.node)); // Fork fix (keyboard targets)
     }
     cells[1].replaceChildren(...labelled(conn.node, conn.desc || "")); // Fork feature (node roles)
     cells[2].textContent = clock(conn.since_unkey);
@@ -783,7 +794,14 @@ function renderFavorites() {
   const header = document.createElement("tr");
   for (const column of [["#", "tx"], ["Node", "node"], ["Name", "label"], ["Call", "call"], ["Where", "location"], ["Rx%", "busy"], ["Links", "links"]]) {
     const cell = document.createElement("th");
-    cell.textContent = column[0];
+    // Fork fix (keyboard targets): a sort button the keyboard reaches; the cell's click still sorts.
+    const sort = document.createElement("button");
+    sort.type = "button";
+    sort.className = "sort";
+    sort.textContent = column[0];
+    if (column[1] === "tx") sort.setAttribute("aria-label", "Activity");
+    cell.append(sort);
+    if (state.sortKey === column[1]) cell.setAttribute("aria-sort", state.sortDir > 0 ? "ascending" : "descending");
     cell.addEventListener("click", () => {
       state.sortDir = state.sortKey === column[1] ? -state.sortDir : 1;
       state.sortKey = column[1];
@@ -821,7 +839,7 @@ function renderFavorites() {
     swatch.append(mark);
     const nodeCell = document.createElement("td");
     nodeCell.className = "node";
-    nodeCell.textContent = item.node;
+    nodeCell.replaceChildren(...pickTarget(item.node)); // Fork fix (keyboard targets)
     if (linked.has(item.node)) nodeCell.classList.add("linked");
     nodeCell.title = item.only
       ? `Click to control local node ${item.only} and target ${item.node}`
@@ -1049,7 +1067,7 @@ function renderFinder(items) {
     const row = document.createElement("tr");
     const node = document.createElement("td");
     node.className = "node";
-    node.textContent = item.node;
+    node.replaceChildren(...pickTarget(item.node)); // Fork fix (keyboard targets)
     node.title = "Click to target, double-click to connect";
     if (linked.has(item.node)) node.classList.add("linked");
     node.addEventListener("click", () => chooseTarget(item.node));
@@ -1358,7 +1376,7 @@ function renderHeard() {
       node.textContent = "RF";
       node.className = "muted";
     } else {
-      node.replaceChildren(nodeName(entry.source), ...statsLinks(entry.source)); // Fork feature (node roles, stats links)
+      node.replaceChildren(...pickTarget(nodeName(entry.source)), ...statsLinks(entry.source)); // Fork feature (node roles, stats links); fix (keyboard targets)
       node.className = "node";
       node.addEventListener("click", () => chooseTarget(entry.source));
     }
@@ -1414,8 +1432,9 @@ function heardOriginCells(entry) {
     const link = document.createElement("span");
     link.className = "node";
     link.textContent = nodeName(entry.source);
-    link.addEventListener("click", () => chooseTarget(entry.source));
-    from.append(link);
+    const [pick] = pickTarget(link); // Fork fix (keyboard targets): the handler goes on the button
+    pick.addEventListener("click", () => chooseTarget(entry.source));
+    from.append(pick);
     // Fork feature (linked wording): a Linked net is many stations, not one: "1983 (+12 linked)".
     if (entry.class === "linked" && entry.linked > 0) from.append(` (+${entry.linked} linked)`);
     from.append(...statsLinks(entry.source)); // Fork feature (stats links)
