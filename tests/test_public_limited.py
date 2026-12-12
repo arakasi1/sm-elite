@@ -477,6 +477,23 @@ class LinkClassTests(SiteApp, AioHTTPTestCase):
         _, startup = await self.ask("/api/bootstrap", "limited")
         self.assertEqual([node["id"] for node in startup["nodes"] if "operator" in node], [])
 
+    async def test_not_logged_in_gets_the_nodes_behind_a_linked_net_with_limited(self):
+        # arakasi1/sm-elite#79: the hub reaches 23 nodes, the visitor and the net with 21 behind it.
+        self.polls[self.HUB] = {"node": self.HUB, "online": True, "direct": 2, "linked": 23, "conns": [
+            self.conn(self.VISITOR, "IN"), self.conn(self.NET, "OUT", ptt=True),
+        ]}
+        await self.engine._poll_group([self.HUB], set(self.engine.settings.monitored_ids()))
+        self.engine.settings.public = "limited"
+        socket = await self.client.ws_connect("/ws")
+        await socket.send_json({"action": "subscribe", "nodes": [self.HUB]})
+        while (message := await socket.receive_json(timeout=5))["type"] != "snapshot":
+            pass
+        await socket.close()
+        self.assertEqual({row["node"]: row.get("linked") for row in message["data"]["conns"]},
+                         {self.VISITOR: None, self.NET: 21})
+        _, heard = await self.ask(f"/api/heard?nodes={self.HUB}", "limited")
+        self.assertEqual([(item["source"], item["linked"]) for item in heard["live"]], [(self.NET, 21)])
+
 
 class SiteTagTests(SiteApp, AioHTTPTestCase):
     """The site tag (arakasi1/sm-elite#78) names the site that publishes the page: limited sends it to everyone,

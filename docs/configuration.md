@@ -36,12 +36,12 @@ Once any node has a role:
 
 - The page lists nodes in this file's order (each stanza, then the nodes in its `multinodes`), not by node number.
 - Card titles, connection rows, Last heard and the node pickers show the label first, then the number: "Ridge Hill · 1990 · N0RDG Ridge Hill 146.640".
-- Each repeater's card says which hubs it is in, read from its live links: a repeater is in a hub while it has an established link to a node whose role is `hub`. Membership is never configured. "Not in a hub" shows in red.
+- Each repeater's card says which hubs it is in, read from its live links: a repeater is in a hub while it has an established link to a node whose role is `hub`. Membership is never configured. "Not in a hub" shows in red, unless the repeater dialed an outside node itself, such as a net: then it reads "On 1983 N0NET" in the usual colour.
 - The main column becomes a [repeater strip and hub cards](fork-features.md#repeater-strip-and-hub-cards): a tile per repeater with RX and TX lamps, then a card per hub with its repeaters and outside connections. A repeater's full card shows only while something about it is unusual; nodes with no role keep their cards.
 - While anyone has the page open, SM-Elite polls every hub and repeater, whichever cards are shown, so membership stays current with the last-heard log turned off.
 - Repeaters are polled every 0.4 s whatever their `pollinterval`. Their local key-ups come from [key events](fork-features.md#exact-key-ups-from-key-events), and polls fill in while those aren't coming. Nodes are polled in one cycle, so the other nodes go at 0.4 s too.
 - With `site_tag` set in `[site]`, every node with a role and no `operator` shows that tag after its label, wherever a partner's operator tag shows ([site tag](fork-features.md#site-tag)). It is only a label: the nodes stay your own (class Club) and don't become partners.
-- Last heard reads by origin, with a **Via** column: "Ridge Hill RF · in Hub" (see [Last heard](last-heard.md)).
+- Last heard reads by origin, with a **Via** column: "Ridge Hill RF" via "Hub" (see [Last heard](last-heard.md)).
 - Operators and admins get Move, Add, ✕ (remove) and Disconnect on the tiles and hub cards, with Undo ([manager verbs](fork-features.md#manager-verbs-move-add-remove-disconnect-undo)).
 
 Nodes listed in `multinodes` share their stanza's AMI login and have no section of their own. To give one a role or label, add a section named after its number with no `host`; it keeps using the login of the stanza that lists it, so there is still one AMI connection per host for polling (a host with repeaters opens a second one for [air time](fork-features.md#air-time-from-app_rpt) and a third for [key events](fork-features.md#exact-key-ups-from-key-events)):

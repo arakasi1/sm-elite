@@ -21,10 +21,19 @@ established and stays with it until the link drops. A site with no roles has
 no hubs or repeaters, so nothing is ever Linked there, and its pages get no
 classes at all. The allowlists are read only with connection history on, so
 without it nobody is a Member.
+
+A Linked link also carries ``linked``, how many nodes sit behind it
+(arakasi1/sm-elite#79): the page reads "1983 (+113 linked)". app_rpt reports
+only the dialer's whole tree (``LinkedNodes``, the card's "N linked"), never
+per link, so ``behind`` takes from it every node the dialer reaches some other
+way: its other links, and our own nodes' links beyond them. Outside nodes'
+own trees can't be told apart, so a dialer with two outside links that each
+lead somewhere counts both trees behind each.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -100,6 +109,8 @@ class LinkClasses:
         self.rule = rule
         # node -> {remote: class} for its established links.
         self._fixed: dict[str, dict[str, str]] = {}
+        # node -> {remote: nodes behind it} for its Linked links.
+        self._behind: dict[str, dict[str, int]] = {}
 
     def observe(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Take one poll; the snapshot with ``class`` on each established link.
@@ -119,8 +130,40 @@ class LinkClasses:
                 conn = {**conn, "class": now[remote]}
             conns.append(conn)
         self._fixed[node] = now
+        # Fork feature (linked wording): the nodes behind each Linked link, counted afresh every poll.
+        self._behind[node] = {
+            remote: self.behind(node, remote, int(snapshot.get("linked") or 0))
+            for remote, name in now.items() if name == LINKED
+        }
+        conns = [
+            {**conn, "linked": self._behind[node][str(conn.get("node"))]}
+            if str(conn.get("node")) in self._behind[node] else conn
+            for conn in conns
+        ]
         return {**snapshot, "conns": conns}
+
+    def behind(self, node: str, remote: str, total: int) -> int:
+        """How many of the ``total`` nodes ``node`` reaches sit behind its link to ``remote``.
+
+        Every node reached some other way is taken off: ``node``'s other
+        established links, and everything beyond those that are our own nodes,
+        through their links as last polled.
+        """
+        others = [other for other in self._fixed.get(node, {}) if other != remote]
+        seen = {node, remote, *others}
+        queue = deque(other for other in others if other in self._fixed)
+        while queue:
+            for there in self._fixed[queue.popleft()]:
+                if there not in seen:
+                    seen.add(there)
+                    if there in self._fixed:
+                        queue.append(there)
+        return max(0, total - (len(seen) - 1))
 
     def of(self, node: str, remote: str) -> str:
         """The class of the link from ``node`` to ``remote``, or "" when it isn't up."""
         return self._fixed.get(node, {}).get(remote, "")
+
+    def behind_of(self, node: str, remote: str) -> int | None:
+        """How many nodes sit behind the Linked link from ``node`` to ``remote``; None when it isn't one."""
+        return self._behind.get(node, {}).get(remote)

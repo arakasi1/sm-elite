@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from smelite import demo
+from smelite import demo, demo_network
 from smelite.ami import AmiError
 from smelite.astdb import NodeDirectory
 from smelite.config import NodeConfig, Settings, load_settings
@@ -86,6 +86,24 @@ class HubDemoLinkTests(unittest.TestCase):
         self.assertIn(PARTNER_HUB, links(HUB, T0 + 30))
         self.assertEqual(links(PARTNER_HUB, T0 + 30)[HUB]["direction"], "OUT")
         self.assertNotIn(PARTNER_HUB, links(HUB, T0 + 150))
+
+    def test_a_repeater_leaves_the_hub_for_a_net_it_dialed_and_the_nets_count_the_nodes_behind_them(self):
+        # Fork feature (linked wording): Canyon Point sits on the statewide net for part of each visit cycle.
+        # The script itself keeps it in the hub, so tests that run in real time can count on that.
+        running = demo_network.LiveLinks(links=demo_network.RUNNING_LINKS)
+
+        def on(node, now):
+            return {conn["node"]: conn for conn in demo.snapshot(node, now, links=running)["conns"]}
+
+        now = T0 + 140
+        self.assertEqual({node: conn["direction"] for node, conn in on(CANYON, now).items()}, {"1986": "OUT"})
+        self.assertNotIn(CANYON, on(HUB, now))
+        self.assertEqual(demo.snapshot(CANYON, now, links=running)["linked"], 41)
+        self.assertEqual(on(CANYON, T0 + 170)[HUB]["elapsed"], "00:00:05")
+        self.assertIn("1986", {node for node, conn in on(CANYON, T0 + 152).items() if conn["ptt"]})
+        self.assertEqual(set(links(CANYON, now)), {HUB})
+        # Event 1's net has twelve nodes behind it.
+        self.assertEqual(demo.snapshot(EVENT_1, now)["linked"], 13)
 
     def test_a_new_link_has_heard_nothing_from_before_it_was_made(self):
         fresh = links(PARTNER_HUB, T0 + 1)[HUB]  # relinked one second ago

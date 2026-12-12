@@ -21,6 +21,8 @@ network is used, so
 a login. A Partner class names no group: operator tags stay trimmed. The site
 tag (``[site] site_tag`` on our own hubs and repeaters) names the site that
 publishes the page, like its title, so ``limited`` keeps it (arakasi1/sm-elite#78).
+A Linked link's count of the nodes behind it (``linked``) is live activity
+like the card's own "N linked", so it goes to everyone too (arakasi1/sm-elite#79).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what

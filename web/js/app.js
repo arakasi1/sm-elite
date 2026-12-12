@@ -516,8 +516,16 @@ const HUB_NONE = "Not in a hub";
 function hubsText(id) {
   const entry = state.network?.repeaters?.[String(id)];
   if (!entry || !entry.hubs) return "";
-  if (!entry.hubs.length) return HUB_NONE;
+  if (!entry.hubs.length) return linkedOnText(id) || HUB_NONE;
   return `In ${entry.hubs.map((hub) => nodeLabel(hub) || hub).join(", ")}`;
+}
+
+// Fork feature (linked wording): a repeater in no hub that dialed an outside node itself, such as a net,
+// is on it on purpose: "On 1983 N0NET", not a fault.
+function linkedOnText(id) {
+  const linked = (state.nodes.get(String(id))?.conns || []).filter((conn) => conn.class === "linked");
+  if (!linked.length) return "";
+  return `On ${linked.map((conn) => outsideName(String(conn.node), conn.desc).join(" ")).join(", ")}`;
 }
 
 function compareNodes(a, b) {
@@ -1381,7 +1389,7 @@ function heardLength(entry) {
   return cell;
 }
 
-// With roles: "Ridge Hill RF · in Hub", or an outside talker and the hub it talked on.
+// With roles: "Ridge Hill RF" via "Hub", or an outside talker and the way it came in ("Ridge Hill · Hub").
 function heardOriginCells(entry) {
   const from = document.createElement("td");
   if (entry.kind === "local") {
@@ -1406,7 +1414,10 @@ function heardOriginCells(entry) {
     link.className = "node";
     link.textContent = nodeName(entry.source);
     link.addEventListener("click", () => chooseTarget(entry.source));
-    from.append(link, ...statsLinks(entry.source)); // Fork feature (stats links)
+    from.append(link);
+    // Fork feature (linked wording): a Linked net is many stations, not one: "1983 (+12 linked)".
+    if (entry.class === "linked" && entry.linked > 0) from.append(` (+${entry.linked} linked)`);
+    from.append(...statsLinks(entry.source)); // Fork feature (stats links)
     if (entry.desc) {
       const quiet = document.createElement("span");
       quiet.className = "muted";
@@ -1421,9 +1432,10 @@ function heardOriginCells(entry) {
   if ((entry.hubs || []).includes(String(entry.node))) {
     where.textContent = hubs;
   } else {
+    // Fork feature (linked wording): the Via header says it, so the cell is just the names.
     const parts = [];
-    if (entry.kind !== "local") parts.push(`via ${nodeLabel(entry.node) || entry.node}`);
-    if (hubs) parts.push(`in ${hubs}`);
+    if (entry.kind !== "local") parts.push(nodeLabel(entry.node) || entry.node);
+    if (hubs) parts.push(hubs);
     where.textContent = parts.join(" · ");
   }
   where.className = "muted hub";

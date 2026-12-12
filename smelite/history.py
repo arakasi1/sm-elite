@@ -33,11 +33,13 @@ class Keyup:
     events: bool = False
     # Fork feature (link classes): the class of the link it came in on, when it started; "" for none.
     link_class: str = ""
+    # Fork feature (linked wording): for a Linked link, the nodes behind it when it started; None for any other.
+    linked: int | None = None
 
     def as_dict(self, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
         end = self.ended if self.ended is not None else now
-        # Fork feature (link classes): a dict first, so the link's class can be added when there is one.
+        # Fork feature (link classes, linked wording): a dict first, so the class and linked count can be added.
         row = {
             "id": self.id,
             "node": self.node,
@@ -51,15 +53,17 @@ class Keyup:
         }
         if self.link_class:
             row["class"] = self.link_class
+        if self.linked is not None:
+            row["linked"] = self.linked
         return row
 
 
 def _keyups(rows: list[Any]) -> list[dict[str, Any]]:
     """Stored rows as ``Keyup.as_dict`` rows."""
     return [
-        # Fork feature (link classes): with the class stored on the row.
+        # Fork feature (link classes, linked wording): with the class and linked count stored on the row.
         Keyup(node=row["node"], source=row["source"], desc=row["desc"], started=row["started"], ended=row["ended"],
-              id=row["id"], link_class=row["class"]).as_dict()
+              id=row["id"], link_class=row["class"], linked=row["linked"]).as_dict()
         for row in rows
     ]
 
@@ -171,17 +175,21 @@ class HistoryStore(SQLiteStore):
             """
         )
         # Fork feature (link classes): files from before it have no class column.
-        if "class" not in {row[1] for row in self._db.execute("PRAGMA table_info(heard)")}:
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(heard)")}
+        if "class" not in columns:
             self._db.execute("ALTER TABLE heard ADD COLUMN class TEXT NOT NULL DEFAULT ''")
+        # Fork feature (linked wording): nor, from before it, a linked column.
+        if "linked" not in columns:
+            self._db.execute("ALTER TABLE heard ADD COLUMN linked INTEGER")
         self._db.commit()
 
     def add(self, keyup: Keyup) -> Keyup:
         if keyup.ended is None:
             raise ValueError("only finished key-ups are stored")
-        # Fork feature (link classes): with the link's class.
+        # Fork feature (link classes, linked wording): with the link's class and linked count.
         cur = self._db.execute(
-            "INSERT INTO heard (node, source, desc, started, ended, class) VALUES (?, ?, ?, ?, ?, ?)",
-            (keyup.node, keyup.source, keyup.desc, keyup.started, keyup.ended, keyup.link_class),
+            "INSERT INTO heard (node, source, desc, started, ended, class, linked) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (keyup.node, keyup.source, keyup.desc, keyup.started, keyup.ended, keyup.link_class, keyup.linked),
         )
         self._db.commit()
         keyup.id = cur.lastrowid

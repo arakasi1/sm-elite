@@ -5,7 +5,10 @@ repeaters linked into the hub, and a partner repeater that sits in the partner
 hub. The partner hub joins the club hub part of the time. Outside nodes and an
 app client connect to the hub, an outside station to the partner hub, one
 event hub has dialed out to an outside net (a Linked node), and the other has
-a visitor now and then.
+a visitor now and then. In the running demo (``RUNNING_LINKS``), one repeater
+leaves the hub for part of each visit cycle to sit on a statewide net it
+dialed itself. The nets count the made-up nodes behind them in their dialers'
+linked-node counts.
 Traffic follows a one-minute script: RF key-ups that echo across every linked
 node, outside talkers, IDs, and a kerchunk. Every snapshot is a function of
 the clock, so all nodes agree about the same moment.
@@ -41,6 +44,9 @@ READ_ONLY = frozenset({RIDGE, MESA, CANYON, PARTNER})
 
 PARTNER_STATION = "1985"
 OUTSIDE, MONITOR, APP, EVENT_GUEST, VISITOR = "1981", "1982", "N0APP", "1983", "1984"
+STATEWIDE = "1986"
+# Fork feature (linked wording): made-up nodes behind each outside net, which their dialers count as linked.
+BEHIND = {EVENT_GUEST: 12, STATEWIDE: 40}
 
 # What run_command shows for "Response: Error" with no output, which is what
 # a login without the command privilege gets back.
@@ -60,12 +66,14 @@ DIRECTORY = {
     MONITOR: {"call": "N0MON", "desc": "Listening post", "location": "Far Away"},
     EVENT_GUEST: {"call": "N0NET", "desc": "Event net control", "location": "Fairgrounds"},
     VISITOR: {"call": "N0VIS", "desc": "Visiting node", "location": "Out of state"},
+    STATEWIDE: {"call": "N0SWN", "desc": "Statewide net", "location": "Elsewhere"},
 }
 
 IPS = {
     HUB: "192.0.2.10", RIDGE: "192.0.2.11", MESA: "192.0.2.12", CANYON: "192.0.2.13",
     PARTNER: "198.51.100.20", PARTNER_HUB: "127.0.0.1", PARTNER_STATION: "198.51.100.21", OUTSIDE: "198.51.100.30",
     MONITOR: "198.51.100.31", APP: "203.0.113.40", EVENT_GUEST: "198.51.100.32", VISITOR: "198.51.100.33",
+    STATEWIDE: "198.51.100.34",
 }
 
 # Fork feature (connection history): the hub's allowlist, so the demo has Members.
@@ -101,7 +109,8 @@ class Link:
     caller: str
     callee: str
     mode: str = "Transceive"
-    # Up only for this part of each VISIT_CYCLE; None means always up.
+    # Up only for this part of each VISIT_CYCLE; None means always up. A window that ends before it
+    # starts wraps around the cycle's end.
     window: tuple[float, float] | None = None
     # When a link command made it (LiveLinks); None for the script's links.
     made: float | None = None
@@ -113,7 +122,8 @@ class Link:
         if self.window is None:
             return True
         start, end = self.window
-        return start <= now % VISIT_CYCLE < end
+        phase = now % VISIT_CYCLE
+        return start <= phase < end if start < end else (phase >= start or phase < end)
 
     def established(self, now: float) -> bool:
         """Whether the link has finished connecting at ``now``."""
@@ -125,7 +135,7 @@ class Link:
             return int(max(0.0, now - self.made))
         if self.window is None:
             return int(7200 + now % 86400)
-        return int(now % VISIT_CYCLE - self.window[0])
+        return int((now % VISIT_CYCLE - self.window[0]) % VISIT_CYCLE)
 
 
 @dataclass(frozen=True)
@@ -161,6 +171,15 @@ LINKS = (
     Link(VISITOR, EVENT_2, window=(150, 180)),
 )
 
+# Fork feature (linked wording): the running demo's links: the script's, with Canyon Point leaving the hub for
+# 40 s of each visit cycle to sit on a net it dialed. Kept apart from LINKS, since tests that run in real time
+# need every repeater in the hub all the time.
+RUNNING_LINKS = (
+    *(link for link in LINKS if link != Link(CANYON, HUB)),
+    Link(CANYON, HUB, window=(165, 125)),
+    Link(CANYON, STATEWIDE, window=(125, 165)),
+)
+
 TRAFFIC = (
     Burst(2, 5, "rf", RIDGE),
     Burst(10, 1.1, "rf", MESA),  # a kerchunk
@@ -168,6 +187,7 @@ TRAFFIC = (
     Burst(15, 8, "link", HUB, OUTSIDE),
     Burst(23, 2.5, "link", PARTNER_HUB, PARTNER_STATION),  # reaches the hub only while the partner hub is joined
     Burst(26, 3, "id", CANYON),
+    Burst(30, 4, "link", CANYON, STATEWIDE),  # only heard while Canyon Point is on the statewide net
     Burst(32, 4, "link", HUB, APP),
     Burst(37, 4, "link", EVENT_2, VISITOR),  # only heard while the visitor is there
     Burst(40, 4, "rf", CANYON),
@@ -195,15 +215,16 @@ LINK_MODES = {2: "Monitor", 3: "Transceive", 8: "Local Monitor"}
 class LiveLinks:
     """The demo network's links as link commands change them; one per Engine.
 
-    It starts as the script's ``LINKS``. A connect (ilink 2, 3, 8 and their
+    It starts as the script's ``LINKS`` (or ``links``). A connect (ilink 2, 3, 8 and their
     permanent forms) adds a link that shows as CONNECTING for
     ``connect_seconds``; a disconnect (1 or 11) drops it whichever side
     dialed, and 6 drops all of the node's links. A part-time link that is
     dropped stays dropped. Only commands to the network's nodes change anything.
     """
 
-    def __init__(self, connect_seconds: float = 1.0, read_only: frozenset[str] = READ_ONLY):
-        self.links = list(LINKS)
+    def __init__(self, connect_seconds: float = 1.0, read_only: frozenset[str] = READ_ONLY,
+                 links: tuple[Link, ...] = LINKS):
+        self.links = list(links)
         self.connect_seconds = connect_seconds
         self.read_only = read_only
 
@@ -524,7 +545,7 @@ def _reachable(node: str, links: list[Link]) -> int:
             if there not in seen:
                 seen.add(there)
                 queue.append(there)
-    return len(seen) - 1
+    return len(seen) - 1 + sum(BEHIND.get(there, 0) for there in seen)
 
 
 def _heard(since: float | None, up_for: int) -> float:

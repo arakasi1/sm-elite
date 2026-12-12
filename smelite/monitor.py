@@ -365,7 +365,8 @@ class Engine:
         self.dvswitch = DVSwitch(settings.dvswitch_file, demo=settings.demo)
         self._demo_access: dict[tuple[str, str], dict[str, str]] = {}
         # Fork feature (manager verbs): the hub demo's links, changed by the link commands it accepts.
-        self.demo_links = demo.demo_network.LiveLinks()
+        # Fork feature (linked wording): with a repeater that leaves the hub for a net now and then.
+        self.demo_links = demo.demo_network.LiveLinks(links=demo.demo_network.RUNNING_LINKS)
         self.verbs = Verbs(
             {node: settings.node_info(node) for node in settings.monitored_ids()},
             run=lambda command, local: self.run_command(command, local),
@@ -620,6 +621,8 @@ class Engine:
         for keyup in keyups:
             if not keyup.link_class and keyup.source != LOCAL:
                 keyup.link_class = self.link_classes.of(keyup.node, keyup.source)
+                # Fork feature (linked wording): and a Linked link's count of the nodes behind it.
+                keyup.linked = self.link_classes.behind_of(keyup.node, keyup.source)
 
     # Fork feature (exact key-ups): store, publish and count finished key-ups, polled or from key events.
     async def _keyups_done(self, finished: list[Keyup], changed: bool, now: float) -> None:
