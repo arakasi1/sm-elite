@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import deque
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from .config import NodeInfo
@@ -147,12 +147,33 @@ class NetworkTracker:
             add(other, "link", str(conn.get("desc") or ""))
         return heard
 
-    def live_view(self, now: float) -> dict[str, Any]:
-        """The ``network_view`` websocket message body: each hub's talkers, and the repeaters that need a card."""
-        return {
+    def live_view(self, now: float, last_over: Callable[[str, str], float | None] | None = None) -> dict[str, Any]:
+        """The ``network_view`` websocket message body: each hub's talkers, and the repeaters that need a card.
+
+        Given ``last_over(hub, node)`` (fork feature: not since joining), it also
+        has ``last_over``: for each hub, its links with no over since they joined
+        and when that node's last over on the hub ended, where there was one.
+        """
+        view = {
             "on_air": {hub: self.on_air(hub, now) for hub in self.hubs},
             "cards": [repeater for repeater in self.repeaters if self.needs_card(repeater, now)],
         }
+        if last_over is not None:
+            view["last_over"] = {hub: self._quiet_links(hub, now, last_over) for hub in self.hubs}
+        return view
+
+    def _quiet_links(self, hub: str, now: float, last_over: Callable[[str, str], float | None]) -> dict[str, float]:
+        snapshot = _usable(self._seen.get(hub), now)
+        found: dict[str, float] = {}
+        for conn in (snapshot or {}).get("conns") or []:
+            node = str(conn.get("node"))
+            since = conn.get("since_unkey")
+            if conn.get("ptt") or (since is not None and float(since) >= 0):
+                continue
+            ended = last_over(hub, node)
+            if ended is not None:
+                found[node] = round(ended, 1)
+        return found
 
     def needs_card(self, repeater: str, now: float) -> bool:
         """True unless the repeater sits plainly in its hub: then its tile says it all.

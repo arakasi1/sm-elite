@@ -10,7 +10,9 @@ logged-in people get, the same under every value.
 The RX level meter's ``rx_level`` messages are live activity, like the RX lamp,
 so ``limited`` sends them to everyone (arakasi1/sm-elite#36). Repeaters' health
 dots are host facts: the socket sends them only where ``may_see_host`` allows,
-like the header pill (arakasi1/sm-elite#49).
+like the header pill (arakasi1/sm-elite#49). The live view's ``last_over``,
+when each quiet hub link's node last talked on the hub, comes from Last heard,
+which ``limited`` keeps open, so it goes to everyone (arakasi1/sm-elite#73).
 
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what

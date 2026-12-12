@@ -1307,9 +1307,9 @@ function renderHeard() {
   const table = document.createElement("table");
   table.className = "heard";
   const head = document.createElement("tr");
-  // Fork feature (last heard by origin): with node roles, From and Hub columns replace On, Node and Who.
+  // Fork feature (last heard by origin): with node roles, From and Via columns replace On, Node and Who.
   const network = Boolean(state.boot?.network);
-  const labels = network ? ["When", "From", "Hub", "Length"] : ["When", ...(many ? ["On"] : []), "Node", "Who", "Length"];
+  const labels = network ? ["When", "From", "Via", "Length"] : ["When", ...(many ? ["On"] : []), "Node", "Who", "Length"];
   for (const label of labels) {
     const cell = document.createElement("th");
     cell.textContent = label;

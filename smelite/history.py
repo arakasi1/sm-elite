@@ -159,6 +159,8 @@ class HistoryStore(SQLiteStore):
                 ended REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS heard_node_started ON heard (node, started DESC);
+            -- Fork feature (not since joining): last_over's lookup.
+            CREATE INDEX IF NOT EXISTS heard_node_source_ended ON heard (node, source, ended);
             """
         )
         self._db.commit()
@@ -206,6 +208,12 @@ class HistoryStore(SQLiteStore):
             (*nodes, start, end),
         ).fetchall()
         return _keyups(rows)
+
+    # Fork feature (not since joining): read by last_over.LastOvers.
+    def last_over(self, node: str, source: str) -> float | None:
+        """When the last stored key-up from ``source`` heard on ``node`` ended, or None."""
+        row = self._db.execute("SELECT MAX(ended) FROM heard WHERE node = ? AND source = ?", (node, source)).fetchone()
+        return row[0]
 
     def prune(self, now: float | None = None) -> int:
         now = time.time() if now is None else now

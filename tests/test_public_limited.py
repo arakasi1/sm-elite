@@ -11,6 +11,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from smelite.astdb import NodeDirectory
 from smelite.auth import AuthStore
 from smelite.config import NodeConfig, load_settings
+from smelite.history import HistoryStore, Keyup
 from smelite.limited_view import SOCKETS_PER_ADDRESS
 from smelite.monitor import Engine
 from smelite.server import bootstrap, forwarded, guard, headers, health, heard, websocket
@@ -334,6 +335,50 @@ class LiveRepeaterHealthTests(HistoryApp, AioHTTPTestCase):
             pass
         self.assertEqual(message, {"type": "repeater_health", "node": self.NODE, "data": self.HEALTH})
         await socket.close()
+
+
+class LiveLastOverTests(SiteApp, AioHTTPTestCase):
+    """A hub link's last over (arakasi1/sm-elite#73) is live activity, as open as Last heard: limited sends it to everyone."""
+
+    HUB, OUTSIDE = "1993", "1981"
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        data = Path(self.tmp.name)
+        settings = self.settings()
+        settings.demo = False
+        settings.data_dir = data
+        settings.sessions_enabled = False
+        self.auth = AuthStore(data / "smelite.db")
+        self.history = HistoryStore(data / "history.db")
+        self.engine = Engine(settings, auth=self.auth, directory=NodeDirectory(data / "astdb.txt", data / "private.txt", "", 15),
+                             history=self.history)
+        quiet = {"node": self.OUTSIDE, "desc": "", "state": "ESTABLISHED", "ptt": False, "since_key": -1, "since_unkey": -1}
+
+        async def answer(node_id):
+            return {"node": node_id, "online": True, "rx_keyed": False, "conns": [quiet] if node_id == self.HUB else []}
+
+        self.engine._poll_node = answer
+        app = web.Application(middlewares=[forwarded, headers, guard])
+        app["engine"] = self.engine
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.history.close()
+
+    async def test_not_logged_in_gets_the_last_over_with_limited(self):
+        self.history.add(Keyup(node=self.HUB, source=self.OUTSIDE, desc="", started=5996.0, ended=6000.0))
+        await self.engine._poll_group([self.HUB], {self.HUB})
+        for public in ("limited", "read"):
+            self.engine.settings.public = public
+            socket = await self.client.ws_connect("/ws")
+            await socket.send_json({"action": "subscribe", "nodes": [self.HUB]})
+            while (message := await socket.receive_json(timeout=5))["type"] != "network_view":
+                pass
+            self.assertEqual(message["data"]["last_over"][self.HUB], {self.OUTSIDE: 6000.0}, public)
+            await socket.close()
 
 
 class NoRolesHistoryTests(HistoryApp, AioHTTPTestCase):

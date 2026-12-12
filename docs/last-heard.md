@@ -15,7 +15,7 @@ Last heard groups those records into one row per **transmission**, shown at its 
 
 The grouping happens when Last heard is read; the stored records stay one per node and source ([ADR 0001](adr/0001-last-heard-merges-on-display-only.md)). With nodes that aren't linked to each other, every record is its own origin, so Last heard looks as it always has.
 
-With [node roles](configuration.md#node-roles-labels-and-operators) set, the rows read by origin and hub: "**Ridge Hill** RF · in Hub", or an outside talker with the hub they talked on ("1981 · N0OUT Home station · Hub"). The hub is read from which hubs heard the origin directly, so older rows keep the hub they were in at the time.
+With [node roles](configuration.md#node-roles-labels-and-operators) set, the rows read by origin (**From**) and the way in (**Via**): "**Ridge Hill** RF · in Hub", or an outside talker with the hub they talked on ("1981 · N0OUT Home station · Hub"). The hubs are read from which hubs heard the origin directly, so older rows keep the hub they were in at the time. The **Via** column was called **Hub** until it also named a repeater's direct link.
 
 Talkers behind a node SM-Elite doesn't watch still show as that node: AllStar reports only the direct link audio came in on.
 

@@ -22,6 +22,7 @@ const TX_REASON_TITLE = {
 // A conn's state and mode show only when they are not the usual ones.
 const USUAL_STATE = "ESTABLISHED";
 const USUAL_MODE = "Transceive";
+const SINCE_JOINING = "Not since joining";
 const CALLSIGN = /^(?:[A-Z]{1,2}|\d[A-Z]|[A-Z]\d)\d[A-Z]{1,4}$/i;
 
 function networkRole(id) {
@@ -416,7 +417,15 @@ function renderHubRow(card, hub, conn) {
     .map((value) => value.toLowerCase());
   for (const value of new Set(unusual)) who.append(" ", tag(value, "conn-note"));
   row.querySelector(".for").textContent = connectedFor(conn.elapsed);
-  row.querySelector(".talked").textContent = conn.ptt ? "Talking" : lastTalked(conn.since_unkey);
+  // Fork feature (not since joining): when a quiet link's node last talked on this hub, from Last heard.
+  const before = conn.ptt ? null : networkLive.view?.last_over?.[hub]?.[id];
+  const talked = row.querySelector(".talked");
+  talked.textContent = conn.ptt ? "Talking" : lastTalked(conn.since_unkey, before);
+  if (talked.textContent === SINCE_JOINING) {
+    talked.title = `Last talked here ${agoLabel(before)}, before this link joined`;
+  } else {
+    talked.removeAttribute("title");
+  }
   row.classList.toggle("keyed", Boolean(conn.ptt));
   row.classList.toggle("connecting", String(conn.state || "").toUpperCase() === "CONNECTING");
   row.classList.toggle("selected", id === state.target);
@@ -494,7 +503,8 @@ function connectedFor(elapsed) {
   return lengthLabel(parts[0] * 3600 + parts[1] * 60 + parts[2]);
 }
 
-function lastTalked(seconds) {
-  if (seconds === null || seconds === undefined || Number(seconds) < 0) return "Never";
+// A link's timers start when it joins: with no over since, "Never" only when this hub has no over from it on record.
+function lastTalked(seconds, before) {
+  if (seconds === null || seconds === undefined || Number(seconds) < 0) return before ? SINCE_JOINING : "Never";
   return `${lengthLabel(seconds)} ago`;
 }

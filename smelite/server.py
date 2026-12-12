@@ -1599,6 +1599,7 @@ async def settings_restore(request: web.Request) -> web.Response:
             restored.append("last heard, daily totals, connection history and the action log")
             await engine.rebuild_totals()
             engine.reload_sessions()
+            engine.last_overs.clear()  # Fork feature (not since joining)
         source = f"{archive.manifest.get('host') or 'unknown host'}, {archive.manifest.get('created') or 'unknown date'}"
     _log(request, "restore settings backup", detail=f"from {source}: {', '.join(restored)}")
     restart = await engine.admin.restart_dashboard(user.name) if "config" in wanted else ""

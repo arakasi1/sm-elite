@@ -35,6 +35,7 @@ from .config import Settings
 from .favorites import load_file
 from .history import HistoryStore, KeyTracker, Keyup
 from .keyevents import KeyEvents, KeyListener, event_hosts  # Fork feature (exact key-ups)
+from .last_over import LastOvers  # Fork feature (not since joining)
 from .rxmeter import COMMANDS as RX_METER_COMMANDS, RxMeter  # Fork feature (RX level meter)
 from .totals import DailyTotals, TotalsStore, zone
 from .isp import IspLookup
@@ -320,6 +321,8 @@ class Engine:
         # Fork feature (last heard by origin): key-ups that ended in the last HEARD_CONTEXT seconds,
         # to place the echoes of a transmission.
         self._heard_recent: list[dict] = []
+        # Fork feature (not since joining): each hub link's last over, for its row on the hub card.
+        self.last_overs = LastOvers(history)
         self.network = NetworkTracker({node: settings.node_info(node) for node in settings.monitored_ids()})
         self._pruned_at = 0.0
         # Fork feature (daily totals): counts per day, kept forever.
@@ -573,7 +576,10 @@ class Engine:
             if self.network.observe(snapshot, time.time()):
                 await self.hub.publish_network(self.network.payload())
             if self.network.active and node_id in self.network.nodes():
-                await self.hub.publish_network_view(self.network.live_view(time.time()))
+                # Fork feature (not since joining): forget links that left; last overs only while Last heard records them.
+                self.last_overs.seen(snapshot)
+                last_over = self.last_overs.lookup if self._recording() else None
+                await self.hub.publish_network_view(self.network.live_view(time.time(), last_over))
             await self._record(snapshot)
             # Fork feature (air time): app_rpt's TX time, every nodestat_seconds.
             self._read_air_time(snapshot)
@@ -609,6 +615,7 @@ class Engine:
                 stored.add(self.history.add(keyup).id)
             except sqlite3.Error as exc:
                 log.warning("last heard: could not store a key-up on %s: %s", keyup.node, exc)
+        self.last_overs.stored(keyup for keyup in finished if keyup.id in stored)  # Fork feature (not since joining)
         recent = [row for row in self._heard_recent if row["ended"] >= now - HEARD_CONTEXT]
         self._heard_recent = recent + [keyup.as_dict(now) for keyup in finished]
         merged = self._transmissions([*self._heard_recent, *self._live_rows(now)], now)
