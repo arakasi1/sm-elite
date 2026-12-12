@@ -33,12 +33,13 @@ from .astdb import NodeDirectory
 from .auth import AuthStore
 from .config import Settings
 from .favorites import load_file
-from .history import HistoryStore, KeyTracker, Keyup
+from .history import LOCAL, HistoryStore, KeyTracker, Keyup  # Fork feature (link classes): LOCAL
 from .keyevents import KeyEvents, KeyListener, event_hosts  # Fork feature (exact key-ups)
 from .last_over import LastOvers  # Fork feature (not since joining)
 from .rxmeter import COMMANDS as RX_METER_COMMANDS, RxMeter  # Fork feature (RX level meter)
 from .totals import DailyTotals, TotalsStore, zone
 from .isp import IspLookup
+from .link_class import ClassRule, LinkClasses  # Fork feature (link classes)
 from .sessions import CLASS_METRICS, SessionStore, SessionTracker, parse_allowlist
 from .network import NetworkTracker, transmissions
 from .parser import build_snapshot, describe_node, node_status, parse_voter, tx_state
@@ -340,8 +341,12 @@ class Engine:
             KeyEvents(self.keys, [node for _login, nodes in hosts for node in nodes]), hosts, self._keyups_done,
             connect=demo.demo_network.connect_events if settings.demo else None, after_poll=True,
         )
+        # Fork feature (link classes): one class rule for sessions, hub rows and Last heard.
+        self.class_rule = ClassRule.for_site(settings)
         self.session_store = sessions
         self.sessions = self._session_tracker(sessions) if settings.sessions_enabled else None
+        # Fork feature (link classes): each live link's class by direction, with roles only.
+        self.link_classes = LinkClasses(self.class_rule) if self.network.active else None
         self._allowlists: dict[str, set[str]] = {}
         self.admin = AdminTools(
             settings.admin_enabled or settings.demo,
@@ -569,6 +574,9 @@ class Engine:
         for node_id in nodes:
             cfg = self.settings.node_by_id(node_id)
             snapshot = await self._poll_node(node_id)
+            # Fork feature (link classes): the class on each link, before anyone sees it.
+            if self.link_classes is not None:
+                snapshot = self.link_classes.observe(snapshot)
             await self.hub.publish_node(snapshot)
             # Fork feature (repeater health): the dot, from the vars the socket never carries.
             await self._publish_health(snapshot)
@@ -599,10 +607,19 @@ class Engine:
         # Fork feature (exact key-ups): handovers between the key event listener and polls come first.
         early = self.key_listener.events.before_poll(snapshot, now)
         finished, changed = self.keys.observe(snapshot, now)
+        self._stamp_classes([*self.keys.open.values(), *finished])  # Fork feature (link classes)
         # Fork feature (daily totals): TX time from every poll.
         if self.daily is not None:
             self.daily.observe_tx(snapshot, now)
         await self._keyups_done([*early, *finished], changed or bool(early), now)
+
+    def _stamp_classes(self, keyups: list[Keyup]) -> None:
+        """Fork feature (link classes): a link key-up keeps the class its link had when it started."""
+        if self.link_classes is None:
+            return
+        for keyup in keyups:
+            if not keyup.link_class and keyup.source != LOCAL:
+                keyup.link_class = self.link_classes.of(keyup.node, keyup.source)
 
     # Fork feature (exact key-ups): store, publish and count finished key-ups, polled or from key events.
     async def _keyups_done(self, finished: list[Keyup], changed: bool, now: float) -> None:
@@ -722,13 +739,14 @@ class Engine:
         if store is None:
             return None
         return SessionTracker(
-            store, self.settings.display_order(), self.network.hubs, self._partners(),
+            # Fork feature (link classes): the engine's class rule.
+            store, self.settings.display_order(), self.network.hubs, self.class_rule,
             isp=IspLookup(self.settings.isp_database),
         )
 
     def _partners(self) -> set[str]:
         """Fork feature (partner hub model, ADR 0004): every hub and repeater with an operator tag."""
-        return {node for node in self.network.nodes() if self.settings.node_info(node).operator}
+        return set(self.class_rule.partners)  # Fork feature (link classes): as the class rule has them
 
     def _track_sessions(self, snapshot: dict) -> None:
         if self.sessions is None:
@@ -773,7 +791,8 @@ class Engine:
                 log.warning("connection history: could not read allowlist/%s: %s", node, raw[7:])
                 continue
             self._allowlists[node] = parse_allowlist(raw, node)
-        self.sessions.members = set().union(*(self._allowlists.get(node, set()) for node in self._member_nodes()))
+        # Fork feature (link classes): one rule, so the same Members in sessions, on hub rows and in Last heard.
+        self.class_rule.set_members(set().union(*(self._allowlists.get(node, set()) for node in self._member_nodes())))
 
     def _flush_sessions(self) -> None:
         if self.sessions is None:

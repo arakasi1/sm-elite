@@ -41,7 +41,7 @@ HUB_METRICS = (
 # QSOs a repeater took part in. Only with hubs, so sites without them see no new key.
 REPEATER_METRICS = ("qsos",)
 # Fork feature (connection history): sessions per class, on the node they're on, by the day they connected.
-SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_member", "sessions_visitor")
+SESSION_METRICS = ("sessions_club", "sessions_partner", "sessions_linked", "sessions_member", "sessions_visitor")
 COUNTS = {"keyups", "kerchunks", "transmissions", "outside_talkers", "transmission_kerchunks", "qsos", *SESSION_METRICS}
 # Distinct per day, so they can't be summed over days; ranges give the busiest day.
 PEAKS = {"outside_talkers"}

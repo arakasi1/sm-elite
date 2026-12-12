@@ -5,11 +5,12 @@ every node that links in. A session is a link on a watched node, read from the
 polled link list: who (node number or callsign), their description and IP,
 when it connected (now minus the link's elapsed time) and disconnected (the
 last poll that still listed it), the key-ups and talk time heard from it, and
-its class:
+its class, decided when it opens by the direction rule (``link_class``):
 
 - Partner: the far end is a hub or repeater with an operator tag. Whoever links
   into a partner's node is classed like anywhere else.
 - Club: the far end is another node this dashboard watches.
+- Linked: otherwise, when a hub or repeater dialed the link out.
 - Member: the far end is in an allowlist (``allowlist/<hub>``), node or callsign,
   exact match: a club hub's (one with no operator tag), or with no hubs any
   node's but a partner's.
@@ -35,13 +36,13 @@ from pathlib import Path
 from typing import AbstractSet, Any, Protocol, Union
 
 from .history import KeyTracker
+# The classes and their rule live in link_class; other modules import them from here too.
+from .link_class import CLASSES, CLUB, LINKED, MEMBER, PARTNER, VISITOR, ClassRule, classify  # noqa: F401
 from .network import is_established
 from .store import SQLiteStore
 
 log = logging.getLogger(__name__)
 
-CLUB, PARTNER, MEMBER, VISITOR = "club", "partner", "member", "visitor"
-CLASSES = (CLUB, PARTNER, MEMBER, VISITOR)
 # Daily totals metric per class (``totals.SESSION_METRICS``), counted on the day a session connected.
 CLASS_METRICS = {name: f"sessions_{name}" for name in CLASSES}
 STATES = ("active", "ended")
@@ -71,17 +72,6 @@ def parse_allowlist(raw: str, local: str) -> set[str]:
         if match and match.group(1) == local:
             found.add(match.group(2).upper())
     return found
-
-
-def classify(node: str, remote: str, watched: Iterable[str], partners: Iterable[str], members: Iterable[str]) -> str:
-    """The class of a session on ``node`` with ``remote`` at the far end."""
-    if remote in partners:
-        return PARTNER
-    if remote in watched:
-        return CLUB
-    if remote.upper() in members:
-        return MEMBER
-    return VISITOR
 
 
 def _elapsed(value: Any) -> float | None:
@@ -323,23 +313,21 @@ class SessionTracker:
     """Turn snapshots from every watched node into sessions in ``SessionStore``.
 
     ``watched`` is every node in config order, ``hubs`` those with ``role =
-    hub``, ``partners`` the hubs and repeaters with an operator tag. ``members``
-    (the club hubs' allowlist entries, upper case) is replaced by the engine as
-    it rereads them.
+    hub``, and ``rule`` the site's class rule (``link_class.ClassRule``: its
+    partners, dialers and the allowlists' Members), shared with the engine.
     Key-ups come from a ``KeyTracker`` of its own, so they're counted whether
     or not Last heard is on. ``isp``, when given, names each new session's ISP.
     """
 
     def __init__(
-        self, store: SessionStore, watched: Sequence[str], hubs: Sequence[str], partners: Iterable[str],
+        self, store: SessionStore, watched: Sequence[str], hubs: Sequence[str], rule: ClassRule,
         isp: IspSource | None = None,
     ):
         self.store = store
         self.isp = isp
         self.watched = list(watched)
         self.hubs = set(hubs)
-        self.partners = set(partners)
-        self.members: set[str] = set()
+        self.rule = rule
         self.keys = KeyTracker()
         # (node, remote) -> {"id", "connected", "seen"} for each open session.
         self.open: dict[tuple[str, str], dict[str, Any]] = {}
@@ -417,7 +405,7 @@ class SessionTracker:
             self.store.reopen(latest["id"], now)
             self.open[(node, remote)] = {"id": latest["id"], "seen": now, "up_for": up_for}
             return None
-        cls = classify(node, remote, self.watched, self.partners, self.members)
+        cls = self.rule.classify(node, remote, str(conn.get("direction") or ""))
         session_id = self.store.insert(
             node, remote, str(conn.get("desc") or ""), conn.get("ip"), cls, str(conn.get("direction") or ""), connected, now,
             self._isp(conn.get("ip")),

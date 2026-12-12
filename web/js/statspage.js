@@ -14,8 +14,15 @@
 
 const STATS_PAGE_PERIODS = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
 const STATS_PAGE_NOUN = { day: "day", week: "week", month: "month", year: "year" };
-const STATS_PAGE_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["visitor", "Visitor"]];
+const STATS_PAGE_CLASSES = [
+  ["club", "Club"], ["partner", "Partner"], ["linked", "Linked"], ["member", "Member"], ["visitor", "Visitor"],
+];
 const STATS_PAGE_COMPARE = "smelite-stats-compare";
+
+// Fork feature (link classes): only hubs and repeaters dial Linked nodes, so a site without roles shows no Linked.
+function statsPageClassList() {
+  return STATS_PAGE_CLASSES.filter(([key]) => key !== "linked" || state.boot?.network);
+}
 
 const statsPageView = { period: "week", day: "", data: null };
 
@@ -458,10 +465,11 @@ function statsPageClasses(id, data) {
   const compare = statsPageCompare();
   const figure = statsPageEl("figure", "stats-chart");
   figure.append(statsPageEl("figcaption", "", "Sessions by class (counted on the day they connected)"));
-  const counts = STATS_PAGE_CLASSES.map(([key]) => Number(now[`sessions_${key}`]) || 0);
-  const was = STATS_PAGE_CLASSES.map(([key]) => Number(before[`sessions_${key}`]) || 0);
+  const classes = statsPageClassList();
+  const counts = classes.map(([key]) => Number(now[`sessions_${key}`]) || 0);
+  const was = classes.map(([key]) => Number(before[`sessions_${key}`]) || 0);
   const top = Math.max(1, ...counts, ...(compare ? was : []));
-  STATS_PAGE_CLASSES.forEach(([, label], index) => {
+  classes.forEach(([, label], index) => {
     const row = statsPageEl("div", "stats-row stats-short");
     const track = statsPageEl("span", "stats-track");
     if (counts[index]) {
@@ -488,8 +496,9 @@ function statsPageTalkers(id, data) {
   const items = data.talkers.nodes?.[id] || [];
   const oldest = new Date(Date.now() - data.talkers.keep_days * 86400000).toISOString().slice(0, 10);
   const partial = data.current.from < oldest ? ` Connection history keeps ${data.talkers.keep_days} days, so older sessions are gone.` : "";
+  const linked = Boolean(state.boot?.network);
   if (!items.length) {
-    wrap.append(statsPageEl("p", "hint", `No visitor or member talked in this period.${partial}`));
+    wrap.append(statsPageEl("p", "hint", `No ${linked ? "visitor, member or linked node" : "visitor or member"} talked in this period.${partial}`));
     return wrap;
   }
   const table = statsPageEl("table", "heard");
@@ -511,7 +520,8 @@ function statsPageTalkers(id, data) {
   }
   const scroll = statsPageEl("div", "db-table");
   scroll.append(table);
-  wrap.append(scroll, statsPageEl("p", "hint", `Visitors and members, by talk time in sessions that connected in this period.${partial}`));
+  const who = linked ? "Visitors, members and linked nodes" : "Visitors and members";
+  wrap.append(scroll, statsPageEl("p", "hint", `${who}, by talk time in sessions that connected in this period.${partial}`));
   return wrap;
 }
 

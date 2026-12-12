@@ -18,7 +18,7 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : A hub with an operator tag: the partner's own hub, which its repeater sits in. It joins a club hub through a link between the two hubs, and can be moved like a repeater (ADR 0004).
 
 **Member**
-: Someone on a club hub's allowlist (a hub without an operator tag). A Member is a Member on any node, the partner's included; a partner's allowlist makes no Members.
+: Someone on a club hub's allowlist (a hub without an operator tag). A Member is a Member on any node, the partner's included, unless a hub or repeater dialed it (then it's Linked); a partner's allowlist makes no Members.
 
 **Transmission**
 : One key-up as heard across the network: an origin plus its echoes. Last heard shows one row per transmission.
@@ -45,13 +45,19 @@ Terms for the fork's network view (issue #25). The DARC network is the first it 
 : A stretch of traffic on a hub with at least `qso_quiet_seconds` of quiet (5 minutes by default) on either side, holding at least two overs. A transmission that starts that long after the hub's previous one ended begins a new stretch; kerchunks keep a stretch going but aren't overs. One over and then quiet is a call nobody answered, not a QSO. Counted per hub, on the day it started. A repeater took part in a QSO when one of its overs is in it. On RF nobody can tell who talked, so a QSO says that a conversation happened, not who was in it.
 
 **Visitor**
-: The session class for everyone who is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
+: The session class for everyone who dialed in and is not Club, Partner or Member (see Class). Elsewhere the docs also say "visitors" for people browsing the page without logging in; that is about logins, not a session class.
 
 **Session**
 : One link from connect to disconnect, with its IP, ISP, class, key-ups and talk time.
 
 **Class**
-: Who a session belongs to: Club (our own nodes), Partner (a node with an operator tag, hub or repeater), Member (in a club hub's allowlist), Visitor (everyone else).
+: Who is at the far end of a link, decided when it opens by the direction rule and kept until it drops: Club (our own nodes), Partner (a node with an operator tag, hub or repeater), Linked (an outside node a hub or repeater dialed), Member (in a club hub's allowlist; read only with connection history on), Visitor (everyone else). Sessions, hub rows and Last heard all carry it.
+
+**Direction rule**
+: How a link's class follows from its far end and which end dialed it (app_rpt's `OUT` or `IN`), in order: Partner if the far end has an operator tag; Club if it's one of our nodes; Linked if a hub or repeater dialed it out; Member if it's on a club hub's allowlist; else Visitor. Our own nodes and a partner's stay Club and Partner whichever end dialed; only a hub's or repeater's outgoing links are Linked.
+
+**Linked**
+: The class of an outside node a hub or repeater dialed out to: a net or another site's node it is visiting, as opposed to someone who called in. A member's node it dialed is Linked too. Not the "N linked" count on a node card, which is every node reachable through its links.
 
 **Move**
 : Put a repeater or a partner hub into a hub (or onto an outside node), replacing its current hub link: connect the new one, confirm it, then drop the old one.

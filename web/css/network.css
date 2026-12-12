@@ -162,6 +162,9 @@
   color: var(--muted);
 }
 .hub-conns .conn-note { border-color: var(--keyed); color: var(--keyed); }
+/* Fork feature (link classes): a link's class, quiet except Linked, an outside node a hub is visiting. */
+.class-tag { padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 4px; font-size: 0.72em; color: var(--muted); vertical-align: 0.1em; white-space: nowrap; }
+.class-tag.class-linked { border-color: var(--accent); color: var(--accent); }
 /* An empty hub is one line: its name and "No connections". */
 .hub-card.hub-empty .on-air:not(.live), .hub-card.hub-empty .hub-conns { display: none; }
 .hub-card.hub-empty { padding-block: 0.55rem; }
@@ -199,7 +202,7 @@
   .hub-menu .menu-item { min-height: 44px; }
   .hub-conns tbody tr { height: 44px; }
   .hub-conns td { vertical-align: middle; }
-  .layout:has(#network:not([hidden])) :is(.op-tag, .kerchunk-tag, .app-tag, .conn-note) { font-size: 0.7rem; }
+  .layout:has(#network:not([hidden])) :is(.op-tag, .kerchunk-tag, .app-tag, .conn-note, .class-tag) { font-size: 0.7rem; }
   .hub-conns td.row-actions button.verb { min-width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 1rem; }
 
   /* Move and Add: a sheet from the bottom edge, in reach of a thumb. */

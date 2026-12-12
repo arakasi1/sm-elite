@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from .sessions import VISITOR, MEMBER
+from .sessions import LINKED, VISITOR, MEMBER
 from .totals import PERIODS, day_bounds
 
 if TYPE_CHECKING:
@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 # The bars inside each period: a single day has no finer grain in the daily totals.
 BARS = {"day": "day", "week": "day", "month": "day", "year": "month"}
 # Outside talkers: Club and Partner sessions are our own nodes and our partners' hubs and repeaters.
-OUTSIDE = (VISITOR, MEMBER)
+# Fork feature (link classes): an outside node a hub or repeater dialed (a net) talks from outside too.
+OUTSIDE = (VISITOR, MEMBER, LINKED)
 TALKERS = 10
 
 

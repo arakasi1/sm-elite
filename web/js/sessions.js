@@ -1,8 +1,9 @@
 // Fork feature (connection history). With [sessions] enabled, a Connections
 // button in the header opens every link's session: who, on which node, when it
 // connected and dropped, key-ups and talk time, and its class (Club, Partner,
-// Member, Visitor). The server leaves IP addresses out for anyone below operator,
-// so this page shows the IP column only when the response carries it.
+// Linked with node roles, Member, Visitor). The server leaves IP addresses out
+// for anyone below operator, so this page shows the IP column only when the
+// response carries it.
 // Fork feature (ISP lookup): operators also get an ISP column, with DB-IP's
 // credit under the table, when the site has the ISP database (or rows saved
 // while it had one).
@@ -15,7 +16,9 @@ const SESSION_RANGES = [
   ["1", "Past hour"], ["3", "Past 3 hours"], ["12", "Past 12 hours"], ["24", "Past 24 hours"],
   ["48", "Past 48 hours"], ["168", "Past 7 days"], ["2160", "Past 90 days"],
 ];
-const SESSION_CLASSES = [["club", "Club"], ["partner", "Partner"], ["member", "Member"], ["visitor", "Visitor"]];
+const SESSION_CLASSES = [
+  ["club", "Club"], ["partner", "Partner"], ["linked", "Linked"], ["member", "Member"], ["visitor", "Visitor"],
+];
 const SESSION_CLASS_LABEL = Object.fromEntries(SESSION_CLASSES);
 
 function wireSessions() {
@@ -23,6 +26,11 @@ function wireSessions() {
   if (!button || !state.boot?.sessions) return;
   button.hidden = false;
   button.addEventListener("click", openSessions);
+}
+
+// Fork feature (link classes): only hubs and repeaters dial Linked nodes, so a site without roles is offered no Linked.
+function sessionsClasses() {
+  return SESSION_CLASSES.filter(([key]) => key !== "linked" || state.boot?.network);
 }
 
 function sessionsSelect(id, label, options) {
@@ -49,7 +57,7 @@ function sessionsDialog() {
   filters.append(
     range,
     sessionsSelect("sessions-node", "Node", [["", "On any node"], ...nodes]),
-    sessionsSelect("sessions-class", "Class", [["", "Any class"], ...SESSION_CLASSES]),
+    sessionsSelect("sessions-class", "Class", [["", "Any class"], ...sessionsClasses()]),
     sessionsSelect("sessions-state", "Active or ended", [["", "Active and ended"], ["active", "Active"], ["ended", "Ended"]]),
   );
   const tools = document.createElement("div");

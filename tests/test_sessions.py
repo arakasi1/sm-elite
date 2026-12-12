@@ -23,6 +23,7 @@ from smelite.config import NodeConfig, NodeInfo, Settings, load_settings
 from smelite.history import HistoryStore
 from smelite.monitor import Engine
 from smelite.server import sessions_csv, sessions_list
+from smelite.link_class import ClassRule
 from smelite.sessions import CLUB, VISITOR, MEMBER, PARTNER, SessionStore, SessionTracker, classify, parse_allowlist
 from smelite.totals import KEPT_ON_REBUILD, DailyTotals, TotalsStore
 
@@ -55,6 +56,11 @@ def snap(node, *conns, online=True):
     return {"node": node, "rx_keyed": False, "tx_keyed": False, "conns": list(conns), "online": online}
 
 
+def rule(watched, hubs, partners=(), members=()):
+    """The class rule for these nodes, with the hubs dialing out."""
+    return ClassRule(frozenset(watched), frozenset(partners), frozenset(hubs), {entry.upper() for entry in members})
+
+
 class TrackerCase(unittest.TestCase):
     watched = [HUB, EVENT, RIDGE, VALLEY]
     hubs = [HUB, EVENT]
@@ -69,8 +75,8 @@ class TrackerCase(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    def tracker(self, store=None):
-        return SessionTracker(store or self.store, self.watched, self.hubs, self.partners)
+    def tracker(self, store=None, isp=None):
+        return SessionTracker(store or self.store, self.watched, self.hubs, rule(self.watched, self.hubs, self.partners), isp=isp)
 
     def rows(self):
         return self.store.find(limit=100)
@@ -202,7 +208,7 @@ class SessionTrackerTests(TrackerCase):
         self.assertEqual((row["node"], row["remote"], row["class"]), (HUB, RIDGE, CLUB))
 
     def test_without_roles_a_watched_link_goes_on_the_first_node_in_order(self):
-        tracker = SessionTracker(self.store, ["1999", "1998"], [], set())
+        tracker = SessionTracker(self.store, ["1999", "1998"], [], rule(["1999", "1998"], []))
         tracker.observe(snap("1998", conn("1999", "00:05:00")), 1000.0)
         tracker.observe(snap("1999", conn("1998", "00:05:00")), 1000.0)
         [row] = self.rows()
@@ -210,7 +216,7 @@ class SessionTrackerTests(TrackerCase):
 
     def test_classes(self):
         tracker = self.tracker()
-        tracker.members = {"1982", "W7ABC"}
+        tracker.rule.set_members({"1982", "W7ABC"})
         tracker.observe(
             snap(HUB, conn(VALLEY, "00:01:00"), conn("1982", "00:01:00"), conn("w7abc", "00:01:00"), conn(APP, "00:01:00")),
             1000.0,
@@ -249,7 +255,7 @@ class IspTests(TrackerCase):
 
     def test_the_isp_is_looked_up_once_when_a_session_starts(self):
         isp = FakeIsp({"203.0.113.9": "Example Telecom"})
-        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=isp)
+        tracker = self.tracker(isp=isp)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05", ip="203.0.113.9")), 1000.0)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:15", ip="203.0.113.9")), 1010.0)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:25", ip="203.0.113.9")), 1020.0)
@@ -258,7 +264,7 @@ class IspTests(TrackerCase):
         self.assertEqual(isp.asked, ["203.0.113.9"])
 
     def test_no_database_leaves_the_isp_blank(self):
-        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=FakeIsp(present=False))
+        tracker = self.tracker(isp=FakeIsp(present=False))
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05", ip="203.0.113.9"), conn(APP, "00:00:05", ip=None)), 1000.0)
         self.assertEqual([row["isp"] for row in self.rows()], ["", ""])
         self.tracker().observe(snap(EVENT, conn("1983", "00:00:05")), 1000.0)
@@ -269,7 +275,7 @@ class IspTests(TrackerCase):
             def lookup(self, ip):
                 raise RuntimeError("damaged")
 
-        tracker = SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=Broken())
+        tracker = self.tracker(isp=Broken())
         with self.assertLogs("smelite.sessions", "WARNING"):
             tracker.observe(snap(HUB, conn(OUTSIDE, "00:00:05")), 1000.0)
         [row] = self.rows()
@@ -294,7 +300,7 @@ class IspTests(TrackerCase):
         # Running the schema step again (as a settings restore does) is harmless.
         self.store._init()
         isp = FakeIsp({"203.0.113.9": "Example Telecom"})
-        SessionTracker(self.store, self.watched, self.hubs, self.partners, isp=isp).observe(
+        self.tracker(isp=isp).observe(
             snap(EVENT, conn("1983", "00:00:05", ip="203.0.113.9")), 1000.0
         )
         self.assertEqual({row["remote"]: row["isp"] for row in self.rows()}, {OUTSIDE: "", "1983": "Example Telecom"})
@@ -312,12 +318,12 @@ class ClassTests(unittest.TestCase):
         members = parse_allowlist(raw, "1993")
         self.assertEqual(members, {"1981", "W7ABC"})
         watched, partners = ["1993"], set()
-        self.assertEqual(classify("1993", "1981", watched, partners, members), MEMBER)
-        self.assertEqual(classify("1993", "w7abc", watched, partners, members), MEMBER)
+        self.assertEqual(classify("1993", "1981", "IN", ours=watched, partners=partners, members=members), MEMBER)
+        self.assertEqual(classify("1993", "w7abc", "IN", ours=watched, partners=partners, members=members), MEMBER)
         # Exact matches only.
-        self.assertEqual(classify("1993", "19811", watched, partners, members), VISITOR)
-        self.assertEqual(classify("1993", "W7ABC-P", watched, partners, members), VISITOR)
-        self.assertEqual(classify("1993", "1982", watched, partners, members), VISITOR)
+        self.assertEqual(classify("1993", "19811", "IN", ours=watched, partners=partners, members=members), VISITOR)
+        self.assertEqual(classify("1993", "W7ABC-P", "IN", ours=watched, partners=partners, members=members), VISITOR)
+        self.assertEqual(classify("1993", "1982", "IN", ours=watched, partners=partners, members=members), VISITOR)
 
     def test_no_allowlist_means_no_members(self):
         self.assertEqual(parse_allowlist("Response: Success\nOutput: 0 results found.", "1993"), set())
@@ -435,8 +441,8 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         engine.settings.sessions_enabled = True
         engine.sessions = engine._session_tracker(self.sessions)
         await engine.refresh_members()
-        self.assertTrue(engine.sessions.members)
-        for member in engine.sessions.members:
+        self.assertTrue(engine.class_rule.members)
+        for member in engine.class_rule.members:
             self.assertEqual(member, member.upper())
 
 
@@ -519,7 +525,7 @@ class PartnerHubTests(unittest.IsolatedAsyncioTestCase):
             {PARTNER_HUB: {"role": "hub", "operator": "PTR"}, CLUB_RPT: {"role": "repeater"}},
             {PARTNER_HUB: [ON_PARTNER_LIST], CLUB_RPT: [ON_CLUB_LIST]},
         )
-        self.assertEqual(engine.sessions.members, set())
+        self.assertEqual(engine.class_rule.members, set())
         found = self.classes(engine, snap(PARTNER_HUB, conn(CLUB_RPT, "00:01:00"), conn(ON_PARTNER_LIST, "00:01:00")))
         self.assertEqual(found, {(PARTNER_HUB, CLUB_RPT): CLUB, (PARTNER_HUB, ON_PARTNER_LIST): VISITOR})
 
@@ -528,7 +534,7 @@ class PartnerHubTests(unittest.IsolatedAsyncioTestCase):
             {CLUB_RPT: {"role": "repeater"}, PARTNER_RPT: {"role": "repeater", "operator": "PTR"}},
             {CLUB_RPT: [ON_CLUB_LIST], PARTNER_RPT: [ON_PARTNER_LIST]},
         )
-        self.assertEqual(engine.sessions.members, {ON_CLUB_LIST})
+        self.assertEqual(engine.class_rule.members, {ON_CLUB_LIST})
 
     async def test_without_roles_every_nodes_allowlist_counts_and_an_operator_tag_does_nothing(self):
         engine = await self.engine(
@@ -606,8 +612,8 @@ class SessionsApiTests(AioHTTPTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = SessionStore(Path(self.tmp.name) / "sessions.db")
         self.isp = FakeIsp(self.ISPS)
-        tracker = SessionTracker(self.store, [HUB, EVENT, RIDGE], [HUB, EVENT], set(), isp=self.isp)
-        tracker.members = {"1982"}
+        tracker = SessionTracker(self.store, [HUB, EVENT, RIDGE], [HUB, EVENT], rule([HUB, EVENT, RIDGE], [HUB, EVENT], members={"1982"}),
+                                 isp=self.isp)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:10:00", ip="198.51.100.30"), conn("1982", "00:05:00", ip="198.51.100.31")), NOW - 7200)
         tracker.observe(snap(HUB, conn(OUTSIDE, "00:11:40", ip="198.51.100.30")), NOW - 7100)
         tracker.observe(snap(EVENT, conn("1983", "00:00:30", ip="198.51.100.32")), NOW - 60)

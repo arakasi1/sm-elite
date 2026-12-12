@@ -14,6 +14,12 @@ like the header pill (arakasi1/sm-elite#49). The live view's ``last_over``,
 when each quiet hub link's node last talked on the hub, comes from Last heard,
 which ``limited`` keeps open, so it goes to everyone (arakasi1/sm-elite#73).
 
+Link classes (``class``: Club, Partner, Linked, Member or Visitor, from
+``link_class``) on the socket's snapshots and in Last heard show how the
+network is used, so
+``limited`` sends them to everyone too (arakasi1/sm-elite#72). Membership isn't
+a login. A Partner class names no group: operator tags stay trimmed.
+
 Upstream's handlers ask the questions here through small edits marked
 ``Fork feature (public limited)``. Everything is trimmed on the server: what
 the page doesn't show is still published if it is sent. The live connection's

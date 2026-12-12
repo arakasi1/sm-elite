@@ -429,6 +429,55 @@ class NoRolesSiteTests(SiteApp, AioHTTPTestCase):
         self.assertNotIn("host", (await self.ask("/api/health", "limited"))[1])
 
 
+class LinkClassTests(SiteApp, AioHTTPTestCase):
+    """Class tags (arakasi1/sm-elite#72) are how the network is used: limited sends them to everyone, operator tags
+    still not. Membership isn't a login. Connection history is off here, so nobody who dialed in is a Member."""
+
+    HUB, NET, VISITOR = "1993", "1983", "1984"
+
+    async def get_application(self):
+        app = await super().get_application()
+        self.history = HistoryStore(Path(self.tmp.name) / "history.db")
+        self.engine.history = self.history
+        self.engine.settings.history_enabled = True
+        polls = {}
+
+        async def poll_node(node):
+            return polls.get(node) or {"node": node, "online": True, "conns": []}
+
+        self.polls = polls
+        self.engine._poll_node = poll_node
+        app.router.add_get("/ws", websocket)
+        return app
+
+    async def asyncTearDown(self):
+        self.history.close()
+        await super().asyncTearDown()
+
+    @staticmethod
+    def conn(node, direction, ptt=False):
+        return {"node": node, "desc": "", "direction": direction, "elapsed": "00:01:00", "state": "ESTABLISHED",
+                "mode": "Transceive", "ptt": ptt, "since_key": 1 if ptt else -1, "since_unkey": -1}
+
+    async def test_not_logged_in_gets_class_tags_on_hub_rows_and_in_last_heard_with_limited(self):
+        self.polls[self.HUB] = {"node": self.HUB, "online": True, "conns": [
+            self.conn(PARTNER_HUB, "IN"), self.conn(self.VISITOR, "IN"), self.conn(self.NET, "OUT", ptt=True),
+        ]}
+        await self.engine._poll_group([self.HUB], set(self.engine.settings.monitored_ids()))
+        self.engine.settings.public = "limited"
+        socket = await self.client.ws_connect("/ws")
+        await socket.send_json({"action": "subscribe", "nodes": [self.HUB]})
+        while (message := await socket.receive_json(timeout=5))["type"] != "snapshot":
+            pass
+        await socket.close()
+        classes = {row["node"]: row["class"] for row in message["data"]["conns"]}
+        self.assertEqual(classes, {PARTNER_HUB: "partner", self.VISITOR: "visitor", self.NET: "linked"})
+        _, heard = await self.ask(f"/api/heard?nodes={self.HUB}", "limited")
+        self.assertEqual([(item["source"], item["class"]) for item in heard["live"]], [(self.NET, "linked")])
+        _, startup = await self.ask("/api/bootstrap", "limited")
+        self.assertEqual([node["id"] for node in startup["nodes"] if "operator" in node], [])
+
+
 class SocketCapApp(SiteApp):
     """Live connections through the real app, each arriving from the trusted local proxy for a forwarded-for address."""
 

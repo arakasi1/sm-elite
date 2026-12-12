@@ -8,7 +8,8 @@
 // nodeLabel, labelled, hubsText, compareNodes, clock, lengthLabel, ...) only when
 // called. Tiles, hub cards and rows are built once and patched in place; the
 // actions slots are left for a later feature. Repeaters' tiles and cards carry
-// a health dot (healthDot) when the server sends their machine stats.
+// a health dot (healthDot) when the server sends their machine stats. Hub rows
+// and Last heard carry each link's class (classTag), which the server decides.
 
 const networkLive = { view: null, today: null };
 
@@ -24,6 +25,14 @@ const USUAL_STATE = "ESTABLISHED";
 const USUAL_MODE = "Transceive";
 const SINCE_JOINING = "Not since joining";
 const CALLSIGN = /^(?:[A-Z]{1,2}|\d[A-Z]|[A-Z]\d)\d[A-Z]{1,4}$/i;
+// Fork feature (link classes): the classes the server puts on links, by direction.
+const LINK_CLASSES = {
+  club: ["Club", "One of this site's own nodes"],
+  partner: ["Partner", "A partner's hub or repeater"],
+  linked: ["Linked", "An outside node this hub or repeater dialed out to"],
+  member: ["Member", "Dialed in, and on a club hub's allowlist"],
+  visitor: ["Visitor", "Dialed in, and not on an allowlist"],
+};
 
 function networkRole(id) {
   return networkNode(id)?.role || "";
@@ -416,6 +425,8 @@ function renderHubRow(card, hub, conn) {
     .filter((value) => value && value !== USUAL_STATE && value !== USUAL_MODE)
     .map((value) => value.toLowerCase());
   for (const value of new Set(unusual)) who.append(" ", tag(value, "conn-note"));
+  const badge = classTag(conn.class);
+  if (badge) who.append(" ", badge);
   row.querySelector(".for").textContent = connectedFor(conn.elapsed);
   // Fork feature (not since joining): when a quiet link's node last talked on this hub, from Last heard.
   const before = conn.ptt ? null : networkLive.view?.last_over?.[hub]?.[id];
@@ -495,6 +506,15 @@ function tag(text, className) {
   span.className = className;
   span.textContent = text;
   return span;
+}
+
+// A link's class as a small tag, or null for a link with none (a site without roles, a link still connecting).
+function classTag(name) {
+  const known = LINK_CLASSES[name];
+  if (!known) return null;
+  const badge = tag(known[0], `class-tag class-${name}`);
+  badge.title = known[1];
+  return badge;
 }
 
 function connectedFor(elapsed) {

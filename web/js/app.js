@@ -1404,6 +1404,8 @@ function heardOriginCells(entry) {
       quiet.textContent = ` · ${entry.desc}`;
       from.append(quiet);
     }
+    const badge = classTag(entry.class); // Fork feature (link classes): js/network.js
+    if (badge) from.append(" ", badge);
   }
   const hubs = (entry.hubs || []).map((id) => nodeLabel(id) || id).join(", ");
   const where = document.createElement("td");

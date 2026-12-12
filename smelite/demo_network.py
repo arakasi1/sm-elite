@@ -3,8 +3,9 @@
 A hub with two event hubs and a partner's own hub on its host, three
 repeaters linked into the hub, and a partner repeater that sits in the partner
 hub. The partner hub joins the club hub part of the time. Outside nodes and an
-app client connect to the hub, an outside station to the partner hub, and one
-event hub has a visitor now and then.
+app client connect to the hub, an outside station to the partner hub, one
+event hub has dialed out to an outside net (a Linked node), and the other has
+a visitor now and then.
 Traffic follows a one-minute script: RF key-ups that echo across every linked
 node, outside talkers, IDs, and a kerchunk. Every snapshot is a function of
 the clock, so all nodes agree about the same moment.
@@ -155,7 +156,8 @@ LINKS = (
     Link(OUTSIDE, HUB),
     Link(MONITOR, HUB, mode="Monitor"),
     Link(APP, HUB),
-    Link(EVENT_GUEST, EVENT_1),
+    # Fork feature (link classes): Event 1 dialed the net, so the net is its Linked node.
+    Link(EVENT_1, EVENT_GUEST),
     Link(VISITOR, EVENT_2, window=(150, 180)),
 )
 

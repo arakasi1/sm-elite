@@ -24,7 +24,7 @@ Restart the service. While it is on, every configured node is polled all the tim
 | Connected | When the link came up: the time of the poll that first saw it, less the link's own elapsed time. A link still connecting (or retrying a node that doesn't answer) is not a session until it is established |
 | Disconnected | The last poll that still listed the link, or **Active** while it is up |
 | Key-ups, Talk | Key-ups heard from that link during the session, and their total length. Counted whether or not Last heard is on |
-| Class | Club, Partner, Member or Visitor (below) |
+| Class | Club, Partner, Linked, Member or Visitor (below) |
 | IP | The address from the node's link list. Operators and admins only |
 | ISP | Who owns the address's network, from an offline database ([below](#isp)). Operators and admins only, and only once the site has the database |
 
@@ -32,12 +32,15 @@ A link between two nodes SM-Elite watches shows on both of them, so it is kept o
 
 ### Class
 
-Each session gets its class when it starts, in this order:
+Each session gets its class when it starts, from the far end and the link's direction (whether this node dialed it, `OUT` in app_rpt's link list, or the far end did, `IN`), in this order. It keeps that class until it ends.
 
 1. **Partner**: the far end is a hub or repeater with an `operator` tag in `nodes.ini`. A node linked into a partner's node is classed by the rules below, like anywhere else.
-2. **Club**: the far end is another node SM-Elite watches.
-3. **Member**: the far end's node number or callsign is in an allowlist (`allowlist/<node>` in the Asterisk database, as the **Who can connect** dialog edits). With node roles, the allowlists of the nodes with `role = hub` and no `operator` tag are read (with roles but no hubs, every node's but a partner's); with no roles, every configured node's. So a partner's allowlist makes no Members, and a club member is a Member on the partner's nodes too. Matches are exact (a callsign is compared without regard to case). The lists are read at startup and every 5 minutes; a list that can't be read keeps its last contents. With no allowlist there are simply no Members.
-4. **Visitor**: everyone else.
+2. **Club**: the far end is another node SM-Elite watches, whichever end dialed.
+3. **Linked**: a hub or repeater (`role = hub` or `role = repeater`) dialed the link out to a node that isn't the site's own or a partner's: an outside node it is visiting, such as a net. A member's node it dialed is Linked too, since the class says what the link is doing. Only outgoing links from a hub or repeater are Linked, so a site without roles has none.
+4. **Member**: the far end's node number or callsign is in an allowlist (`allowlist/<node>` in the Asterisk database, as the **Who can connect** dialog edits). With node roles, the allowlists of the nodes with `role = hub` and no `operator` tag are read (with roles but no hubs, every node's but a partner's); with no roles, every configured node's. So a partner's allowlist makes no Members, and a club member is a Member on the partner's nodes too. Matches are exact (a callsign is compared without regard to case). The lists are read at startup and every 5 minutes; a list that can't be read keeps its last contents. With no allowlist there are simply no Members.
+5. **Visitor**: everyone else.
+
+With node roles the same classes also show live, as small tags on each hub card's rows and in Last heard (see [Fork features](fork-features.md#link-classes-by-direction)). The allowlists are read only while connection history is on, so with it off nobody is a Member there: someone who dialed in and isn't ours or a partner's reads Visitor.
 
 ### Restarts and lost nodes
 
@@ -70,7 +73,7 @@ Each new session adds one to its node's [daily totals](last-heard.md#daily-total
 
 ## API
 
-`GET /api/sessions?hours=24&node=1993&class=visitor&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `member`, `visitor`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP or ISP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` and `"isp"` (blank when unknown) when `private` is true (operators and admins; for an operator limited to certain nodes, on those nodes' sessions only). A `private` reply also has `"isp"`: whether the site has the ISP database. `GET /api/sessions.csv` takes the same filters and returns every match, with `ip` and `isp` columns for operators and admins.
+`GET /api/sessions?hours=24&node=1993&class=visitor&state=active&q=word&limit=500` returns `{"enabled", "keep_days", "private", "total", "items"}`. Every filter is optional: `hours` back from now, `node` (a configured node), `class` (`club`, `partner`, `linked`, `member`, `visitor`), `state` (`active` or `ended`), `q` (words that must each appear in the node, far end, description or class, and the IP or ISP for operators and admins), `limit` (1 to 1000, default 500). `total` counts every match; `items` are the newest, each `{"id", "node", "remote", "desc", "class", "direction", "connected", "disconnected", "active", "seconds", "keyups", "talk_seconds"}` plus `"ip"` and `"isp"` (blank when unknown) when `private` is true (operators and admins; for an operator limited to certain nodes, on those nodes' sessions only). A `private` reply also has `"isp"`: whether the site has the ISP database. `GET /api/sessions.csv` takes the same filters and returns every match, with `ip` and `isp` columns for operators and admins.
 
 ## Backup
 

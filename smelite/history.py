@@ -31,11 +31,14 @@ class Keyup:
     seen: float = 0.0
     # Fork feature (exact key-ups): started and ended by key events (keyevents.py), so polls leave it alone.
     events: bool = False
+    # Fork feature (link classes): the class of the link it came in on, when it started; "" for none.
+    link_class: str = ""
 
     def as_dict(self, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
         end = self.ended if self.ended is not None else now
-        return {
+        # Fork feature (link classes): a dict first, so the link's class can be added when there is one.
+        row = {
             "id": self.id,
             "node": self.node,
             "source": self.source,
@@ -46,13 +49,17 @@ class Keyup:
             "seconds": round(max(0.0, end - self.started), 1),
             "live": self.ended is None,
         }
+        if self.link_class:
+            row["class"] = self.link_class
+        return row
 
 
 def _keyups(rows: list[Any]) -> list[dict[str, Any]]:
     """Stored rows as ``Keyup.as_dict`` rows."""
     return [
+        # Fork feature (link classes): with the class stored on the row.
         Keyup(node=row["node"], source=row["source"], desc=row["desc"], started=row["started"], ended=row["ended"],
-              id=row["id"]).as_dict()
+              id=row["id"], link_class=row["class"]).as_dict()
         for row in rows
     ]
 
@@ -163,14 +170,18 @@ class HistoryStore(SQLiteStore):
             CREATE INDEX IF NOT EXISTS heard_node_source_ended ON heard (node, source, ended);
             """
         )
+        # Fork feature (link classes): files from before it have no class column.
+        if "class" not in {row[1] for row in self._db.execute("PRAGMA table_info(heard)")}:
+            self._db.execute("ALTER TABLE heard ADD COLUMN class TEXT NOT NULL DEFAULT ''")
         self._db.commit()
 
     def add(self, keyup: Keyup) -> Keyup:
         if keyup.ended is None:
             raise ValueError("only finished key-ups are stored")
+        # Fork feature (link classes): with the link's class.
         cur = self._db.execute(
-            "INSERT INTO heard (node, source, desc, started, ended) VALUES (?, ?, ?, ?, ?)",
-            (keyup.node, keyup.source, keyup.desc, keyup.started, keyup.ended),
+            "INSERT INTO heard (node, source, desc, started, ended, class) VALUES (?, ?, ?, ?, ?, ?)",
+            (keyup.node, keyup.source, keyup.desc, keyup.started, keyup.ended, keyup.link_class),
         )
         self._db.commit()
         keyup.id = cur.lastrowid
