@@ -406,10 +406,7 @@ function wireThemes() {
   $("theme-colors-page").replaceChildren(...themeInputs("page"));
   $("theme-colors-status").replaceChildren(...themeInputs("status"));
   $("theme-btn").addEventListener("click", openThemes);
-  $("theme-close").addEventListener("click", () => {
-    closeEditor();
-    $("theme-dialog").close();
-  });
+  // Fork feature (popup close): no Done button; js/popups.js closes the dialog.
   $("theme-dialog").addEventListener("close", () => {
     if (theme_state.draft) closeEditor();
   });

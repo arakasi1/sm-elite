@@ -50,13 +50,7 @@ function fillTileVerbs(tile, id) {
       (item) => runVerb("disconnect", { node: id }, slot, item)),
   );
   menu.append(summary, panel);
-  // A click outside closes it, as it does every menu (wireMenus), and so does Escape, back to its button.
-  menu.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !menu.open) return;
-    event.stopPropagation();
-    menu.open = false;
-    summary.focus();
-  });
+  // Like every menu, a click outside closes it (wireMenus), and so does Escape, back to its button (popups.js).
   menu.addEventListener("toggle", () => {
     if (!menu.open) return;
     // The panel hangs left from the button; near the left edge (a phone's first column) slide it back on screen.
@@ -226,15 +220,14 @@ function verbPicker() {
         placeholder="Callsign, city, hub name, or node number"></label>
       <div class="pick-results"></div>
     </div>
-    <div class="pick-ask"></div>
-    <div class="dialog-actions"><button type="button" class="ghost pick-cancel">Cancel</button></div>`;
-  dialog.querySelector(".pick-cancel").addEventListener("click", () => dialog.close());
+    <div class="pick-ask"></div>`;
   let timer = null;
   dialog.querySelector(".pick-q").addEventListener("input", (event) => {
     clearTimeout(timer);
     timer = setTimeout(() => searchPicker(dialog, event.target.value.trim()), 250);
   });
   document.body.append(dialog);
+  popup(dialog); // Fork feature (popup close)
   return dialog;
 }
 

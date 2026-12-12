@@ -247,8 +247,6 @@
   .verb-picker button.pick { min-height: 48px; padding: 0.55rem 0.8rem; }
   .verb-picker .pick-q { min-height: 44px; }
   .verb-picker .pick-results { max-height: none; }
-  .verb-picker .dialog-actions { position: sticky; bottom: calc(-0.9rem - env(safe-area-inset-bottom)); padding: 0.6rem 0 0.2rem; background: var(--bg-raise); }
-  .verb-picker .dialog-actions button { flex: 1; min-height: 48px; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {

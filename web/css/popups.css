@@ -1,0 +1,21 @@
+/* Fork feature (popup close): the ✕ in every dialog's top right corner, kept in view while a long dialog scrolls. */
+.popup-x {
+  position: sticky;
+  top: 0;
+  float: right;
+  z-index: 1;
+  width: 2rem;
+  height: 2rem;
+  margin: -0.4rem -0.4rem 0.3rem 0.75rem;
+  padding: 0;
+  line-height: 1;
+  font-size: 1rem;
+  background: var(--bg-raise);
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.popup-x:hover, .popup-x:focus-visible { color: var(--text); border-color: var(--line); }
+/* A thumb-sized target with Touch on, on a touch screen, and on a phone-width page. */
+body.touch .popup-x { width: 2.8rem; height: 2.8rem; }
+@media (pointer: coarse), (max-width: 640px) { .popup-x { width: 2.8rem; height: 2.8rem; } }

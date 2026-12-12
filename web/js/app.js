@@ -1255,10 +1255,8 @@ function checkAlerts(message) {
 function wireAlerts() {
   loadAlertSettings();
   $("alerts-btn").addEventListener("click", openAlerts);
-  $("alerts-close").addEventListener("click", () => {
-    saveAlertSettings();
-    $("alerts-dialog").close();
-  });
+  // Fork feature (popup close): every close saves, so a click outside loses nothing.
+  popup($("alerts-dialog"), { unsaved: () => false });
   $("alerts-dialog").addEventListener("close", saveAlertSettings);
   $("alerts-on").addEventListener("change", unlockAudio);
   $("alerts-desktop").addEventListener("change", async (event) => {
@@ -1544,7 +1542,7 @@ function openDisplay() {
 
 function wireDisplay() {
   $("display-btn").addEventListener("click", openDisplay);
-  $("display-close").addEventListener("click", () => $("display-dialog").close());
+  // Fork feature (popup close): no Done button; js/popups.js closes the dialog.
   $("display-heard-rows").addEventListener("change", (event) => {
     display.heardRows = Number(event.target.value) || 5;
     saveDisplay();
@@ -1770,7 +1768,7 @@ function wireDialogs() {
     }
     location.reload();
   });
-  $("login-cancel").addEventListener("click", () => $("login-dialog").close());
+  // Fork feature (popup close): no Cancel button; js/popups.js closes the dialog.
   $("setup-later").addEventListener("click", () => $("setup-dialog").close());
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1822,7 +1820,7 @@ function wireDialogs() {
       showResult("Users", error.message);
     }
   });
-  $("users-close").addEventListener("click", () => $("users-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("users-cancel-edit").addEventListener("click", () => editUser(null));
   $("users-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1863,7 +1861,7 @@ function wireDialogs() {
     $("account-title").textContent = `Account · ${state.boot.user.name} (${state.boot.user.role})`;
     $("account-dialog").showModal();
   });
-  $("account-close").addEventListener("click", () => $("account-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("account-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -1980,7 +1978,7 @@ async function changeAccess(body) {
 }
 
 function wireAccess() {
-  $("access-close").addEventListener("click", () => $("access-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("access-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -2212,7 +2210,7 @@ async function uploadSound(event) {
 }
 
 function wireSounds() {
-  $("sounds-close").addEventListener("click", () => $("sounds-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("sounds-node").addEventListener("change", (event) => setSoundsNode(event.target.value));
   $("tts-text").addEventListener("input", updateTtsCount);
   $("tts-speak").addEventListener("click", speakText);
@@ -2451,7 +2449,7 @@ function wireSchedule() {
   for (const radio of form.querySelectorAll("input[name=repeat]")) radio.addEventListener("change", updateScheduleForm);
   form.addEventListener("submit", addJob);
   $("schedule-cancel-edit").addEventListener("click", () => editJob(null));
-  $("schedule-close").addEventListener("click", () => $("schedule-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
 }
 
 const dvs_state = { node: "", info: null, mode: "", network: "" };
@@ -2602,7 +2600,7 @@ async function dvsRestart() {
 }
 
 function wireDvswitch() {
-  $("dvs-close").addEventListener("click", () => $("dvs-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("dvs-refresh").addEventListener("click", async () => {
     if (await loadDvswitch()) dvsStatus("");
   });
@@ -2900,7 +2898,7 @@ function openSystem() {
 
 function wireSystem() {
   $("system-btn").addEventListener("click", openSystem);
-  $("system-close").addEventListener("click", () => $("system-dialog").close());
+  // Fork feature (popup close): no Close button; js/popups.js closes the dialog.
   $("system-refresh").addEventListener("click", () => {
     if (system_state.tab === "database") loadDatabase();
     else if (system_state.tab === "actions") loadActions();
@@ -3289,11 +3287,17 @@ function wireAdmin() {
   $("settings-download").addEventListener("click", downloadSettings);
   $("settings-file").addEventListener("change", inspectSettings);
   $("settings-restore").addEventListener("click", restoreSettings);
-  $("admin-close").addEventListener("click", () => {
-    if (admin_state.dirty && !confirm("Close and discard your unsaved changes?")) return;
-    $("admin-password").value = "";
-    $("admin-dialog").close();
+  // Fork feature (popup close): ✕, Escape and a click outside all close here; an unsaved file edit asks first,
+  // and a click outside leaves it open while it holds an unsaved edit or a typed password. Not popupTyped:
+  // the file editor still differs from its first value after a save, or after another file loads into it.
+  popup($("admin-dialog"), {
+    unsaved: () => admin_state.dirty || $("admin-password").value !== "",
+    close: () => {
+      if (admin_state.dirty && !confirm("Close and discard your unsaved changes?")) return;
+      $("admin-dialog").close();
+    },
   });
+  $("admin-dialog").addEventListener("close", () => { $("admin-password").value = ""; });
   for (const button of document.querySelectorAll("#admin-dialog .tabs button")) {
     button.addEventListener("click", () => adminTab(button.dataset.tab));
   }

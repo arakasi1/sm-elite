@@ -83,13 +83,9 @@ function sessionsDialog() {
     href: "https://db-ip.com", target: "_blank", rel: "noopener noreferrer", textContent: "IP to ASN data by DB-IP",
   });
   credit.append("ISP: ", dbip, " (CC BY 4.0).");
-  const actions = document.createElement("div");
-  actions.className = "dialog-actions";
-  const close = Object.assign(document.createElement("button"), { type: "button", className: "ghost", textContent: "Close" });
-  close.addEventListener("click", () => dialog.close());
-  actions.append(close);
-  dialog.append(title, filters, tools, count, table, credit, actions);
+  dialog.append(title, filters, tools, count, table, credit);
   document.body.append(dialog);
+  popup(dialog); // Fork feature (popup close)
   return dialog;
 }
 

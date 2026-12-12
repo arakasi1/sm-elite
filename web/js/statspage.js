@@ -86,13 +86,9 @@ function statsPageDialog() {
   note.id = "stats-note";
   const body = statsPageEl("div", "stats-body");
   body.id = "stats-body";
-  const actions = statsPageEl("div", "dialog-actions");
-  const close = statsPageEl("button", "ghost", "Close");
-  close.type = "button";
-  close.addEventListener("click", () => dialog.close());
-  actions.append(close);
-  dialog.append(title, tabs, nav, compare, note, body, actions);
+  dialog.append(title, tabs, nav, compare, note, body);
   document.body.append(dialog);
+  popup(dialog); // Fork feature (popup close)
   return dialog;
 }
 

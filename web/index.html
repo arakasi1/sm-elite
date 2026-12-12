@@ -10,11 +10,12 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="theme-color" content="#10161c">
   <link rel="stylesheet" href="css/app.css">
-  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, stats page): their stylesheets -->
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, stats page, popup close): their stylesheets -->
   <link rel="stylesheet" href="css/network.css">
   <link rel="stylesheet" href="css/verbs.css">
   <link rel="stylesheet" href="css/advanced.css">
   <link rel="stylesheet" href="css/stats.css">
+  <link rel="stylesheet" href="css/popups.css">
   <script src="js/theme.js"></script>
 </head>
 <body>
@@ -102,7 +103,7 @@
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       <p id="login-error" class="form-error"></p>
       <div class="dialog-actions">
-        <button id="login-cancel" type="button" class="ghost">Cancel</button>
+        <!-- Fork feature (popup close): no Cancel button; js/popups.js closes the dialog. -->
         <button type="submit">Log in</button>
       </div>
     </form>
@@ -143,7 +144,7 @@
       <label>Node limit <input name="nodes" placeholder="blank = all nodes"></label>
       <p id="users-error" class="form-error"></p>
       <div class="dialog-actions">
-        <button type="button" id="users-close" class="ghost">Close</button>
+        <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
         <button type="button" id="users-cancel-edit" class="ghost" hidden>Cancel edit</button>
         <button type="submit" id="users-submit">Add user</button>
       </div>
@@ -160,7 +161,7 @@
       <p class="hint">At least 8 characters. Other browsers logged in as you are logged out; this one stays logged in.</p>
       <p id="account-error" class="form-error"></p>
       <div class="dialog-actions">
-        <button type="button" id="account-close" class="ghost">Close</button>
+        <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
         <button type="submit">Change password</button>
       </div>
     </form>
@@ -192,9 +193,7 @@
       </div>
     </form>
     <p id="access-readonly" class="hint" hidden>Only admins can change these lists.</p>
-    <div class="dialog-actions">
-      <button type="button" id="access-close" class="ghost">Close</button>
-    </div>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="sounds-dialog" class="wide">
@@ -238,9 +237,7 @@
       <p id="sound-upload-hint" class="hint"></p>
     </form>
     <p id="sounds-status" class="hint"></p>
-    <div class="dialog-actions">
-      <button type="button" id="sounds-close" class="ghost">Close</button>
-    </div>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="schedule-dialog" class="wider">
@@ -278,9 +275,7 @@
     </form>
     <p class="hint">A scheduled action runs with the permissions of the user who added or last edited it. Removing that user, or taking away their access to the node, stops it. A one-time action turns itself off after it runs.</p>
     <p id="schedule-status" class="hint"></p>
-    <div class="dialog-actions">
-      <button type="button" id="schedule-close" class="ghost">Close</button>
-    </div>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="dvs-dialog" class="wide">
@@ -300,7 +295,7 @@
     <div class="dialog-actions">
       <button type="button" id="dvs-restart" class="ghost" hidden>Restart bridge services</button>
       <button type="button" id="dvs-refresh" class="ghost">Refresh</button>
-      <button type="button" id="dvs-close" class="ghost">Close</button>
+      <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
     </div>
   </dialog>
 
@@ -343,9 +338,7 @@
       </div>
     </section>
     <p id="theme-status" class="hint"></p>
-    <div class="dialog-actions">
-      <button type="button" id="theme-close">Done</button>
-    </div>
+    <!-- Fork feature (popup close): no Done button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="display-dialog" class="wide">
@@ -370,7 +363,7 @@
     </label>
     <div class="dialog-actions">
       <button type="button" id="display-reset" class="ghost">Show everything</button>
-      <button type="button" id="display-close">Done</button>
+      <!-- Fork feature (popup close): no Done button; js/popups.js closes the dialog. -->
     </div>
   </dialog>
 
@@ -393,7 +386,7 @@
     </label>
     <div class="dialog-actions">
       <button type="button" id="alerts-test" class="ghost">Test</button>
-      <button type="button" id="alerts-close">Done</button>
+      <!-- Fork feature (popup close): no Done button; js/popups.js closes the dialog. -->
     </div>
   </dialog>
 
@@ -451,9 +444,7 @@
       </div>
     </section>
     <p id="system-status" class="hint"></p>
-    <div class="dialog-actions">
-      <button type="button" id="system-close" class="ghost">Close</button>
-    </div>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="admin-dialog" class="wider">
@@ -523,18 +514,17 @@
     </section>
 
     <p id="admin-status" class="hint"></p>
-    <div class="dialog-actions">
-      <button type="button" id="admin-close" class="ghost">Close</button>
-    </div>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
   </dialog>
 
   <dialog id="result-dialog">
     <h2 id="result-title">Command</h2>
+    <!-- Fork feature (popup close): no Close button; js/popups.js closes the dialog. -->
     <pre id="result-body"></pre>
-    <form method="dialog"><button value="ok">Close</button></form>
   </dialog>
 
-  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, connection history, stats page): their scripts -->
+  <!-- Fork feature (repeater strip, manager verbs, Advanced drawer, connection history, stats page, popup close): their scripts -->
+  <script src="js/popups.js"></script>
   <script src="js/network.js"></script>
   <script src="js/verbs.js"></script>
   <script src="js/advanced.js"></script>
