@@ -46,6 +46,10 @@ With node roles the same classes also show live, as small tags on each hub card'
 
 Sessions are saved as they start and end, and each open session's last sighting is saved every minute. After a restart, a link that has been up since before its last sighting carries on in its session; a link that dropped while SM-Elite was down is closed at its last sighting, and one made again since is a new session. While running, a link is a new session when its link timer starts again from zero. A node whose poll fails leaves its sessions open; after 5 minutes without a reading they are closed at the last poll that saw them, and reopened if the node comes back with the same link still up.
 
+### Days before the dashboard
+
+If your nodes kept app_rpt's activity log (`archivedir`), [import-archive](import-archive.md) turns its links into sessions for the days before each node's first session here. Imported sessions have no IP or ISP, and their Members come from today's allowlists; [What the logs can't tell](import-archive.md#what-the-logs-cant-tell) lists the rest.
+
 ## ISP
 
 Each session can show the ISP behind its address: the network owner (AS organization) from DB-IP's free **IP to ASN Lite** database, read from a file on the node with Debian's `python3-maxminddb` (a recommended package, installed with SM-Elite unless recommends are turned off). The ISP is looked up once, when the session starts, and saved with it. No address is ever sent to an outside service.

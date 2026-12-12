@@ -58,7 +58,7 @@ A repeater's **overs** are its `keyups` less its `kerchunks`, so they have no co
 - **Restarts:** at startup, today's counts are recounted from Last heard, so they are right after a restart or a crash; air time is not in Last heard and keeps its saved value. Earlier days are never recounted.
 - With node roles, each repeater tile shows today's overs, kerchunks and talk time ("Today 37 overs · 10 kerchunks · 6:12 talk"), and each hub card today's QSOs, overs and talk time ("Today 4 QSOs · 52 overs · 18:40 talk").
 - The [Stats](stats.md) page shows them by day, week, month or year.
-- **Days before the dashboard:** if your nodes kept app_rpt's activity log (`archivedir`), [import-archive](import-archive.md) fills in each node's key-ups, kerchunks and talk time for the days before its first count here.
+- **Days before the dashboard:** if your nodes kept app_rpt's activity log (`archivedir`), [import-archive](import-archive.md) fills in each node's key-ups, kerchunks and talk time for the days before its first count here, and Last heard for the days before its first entry.
 
 ### QSOs
 

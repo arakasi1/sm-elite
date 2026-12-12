@@ -187,6 +187,14 @@ class HistoryStore(SQLiteStore):
         keyup.id = cur.lastrowid
         return keyup
 
+    # Fork feature (import-archive): finished key-ups from app_rpt's logs, in one go.
+    def add_many(self, keyups: list[Keyup]) -> None:
+        self._db.executemany(
+            "INSERT INTO heard (node, source, desc, started, ended, class) VALUES (?, ?, ?, ?, ?, ?)",
+            [(keyup.node, keyup.source, keyup.desc, keyup.started, keyup.ended, keyup.link_class) for keyup in keyups],
+        )
+        self._db.commit()
+
     def recent(self, nodes: list[str], limit: int = 50) -> list[dict[str, Any]]:
         if not nodes:
             return []

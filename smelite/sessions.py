@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import AbstractSet, Any, Protocol, Union
 
@@ -106,6 +106,15 @@ def _row(row: Any, now: float) -> dict[str, Any]:
     }
 
 
+def kept_on(node: str, remote: str, watched: Sequence[str], hubs: Collection[str]) -> bool:
+    """Whether a link between ``node`` and ``remote`` is kept on ``node``: the hub end, else the first in order."""
+    if remote not in watched:
+        return True
+    if (node in hubs) != (remote in hubs):
+        return node in hubs
+    return watched.index(node) < watched.index(remote)
+
+
 def shows_private(private: Private, node: str) -> bool:
     """Whether a user who sees ``private`` sees the private fields of a session on ``node``."""
     return private is True or (not isinstance(private, bool) and node in private)
@@ -165,6 +174,22 @@ class SessionStore(SQLiteStore):
         )
         self._db.commit()
         return int(cur.lastrowid)
+
+    def add_ended(self, rows: Iterable[dict[str, Any]]) -> int:
+        """Save sessions that have ended (import-archive), in one go; how many.
+
+        Each row has ``node``, ``remote``, ``desc``, ``class``, ``direction``,
+        ``connected``, ``disconnected``, ``keyups`` and ``talk_seconds``; none has an IP or ISP.
+        """
+        cur = self._db.executemany(
+            "INSERT INTO sessions (node, remote, desc, class, direction, connected, disconnected, last_seen, keyups,"
+            " talk_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(row["node"], _clip(row["remote"], 32), _clip(row["desc"], 200), row["class"], _clip(row["direction"], 8),
+              row["connected"], row["disconnected"], row["disconnected"], row["keyups"], row["talk_seconds"])
+             for row in rows],
+        )
+        self._db.commit()
+        return cur.rowcount
 
     def open_rows(self, node: str) -> list[dict[str, Any]]:
         """The sessions on ``node`` that have not ended, as stored."""
@@ -334,14 +359,6 @@ class SessionTracker:
         self._loaded: set[str] = set()
         self._offline: dict[str, float] = {}
 
-    def _owner(self, node: str, remote: str) -> bool:
-        """Whether a link between ``node`` and ``remote`` is kept on ``node``."""
-        if remote not in self.watched:
-            return True
-        if (node in self.hubs) != (remote in self.hubs):
-            return node in self.hubs
-        return self.watched.index(node) < self.watched.index(remote)
-
     def observe(self, snapshot: dict[str, Any], now: float) -> list[dict[str, Any]]:
         """Follow one poll; returns the sessions that just started (``node``, ``remote``, ``class``, ``connected``)."""
         node = str(snapshot.get("node"))
@@ -361,7 +378,7 @@ class SessionTracker:
             str(conn.get("node")): conn
             for conn in snapshot.get("conns") or []
             # Only established links are sessions; one still connecting, or retrying a dead node, is not.
-            if conn.get("node") and is_established(conn) and self._owner(node, str(conn.get("node")))
+            if conn.get("node") and is_established(conn) and kept_on(node, str(conn.get("node")), self.watched, self.hubs)
         }
         for key in [key for key in self.open if key[0] == node and key[1] not in conns]:
             self._close(key)

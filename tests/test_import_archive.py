@@ -1,6 +1,7 @@
-"""import-archive (fork feature): app_rpt's activity logs into the daily totals, and renaming a node's history,
-checked through the HTTP app."""
+"""import-archive (fork feature): app_rpt's activity logs into the daily totals, connection history and Last heard,
+and renaming a node's history, checked through the HTTP app."""
 
+import asyncio
 import contextlib
 import io
 import os
@@ -71,6 +72,8 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
 
     nodes = NETWORK_NODES
     extra = ""
+    # Kept long enough that the fixed days below are never too old to import.
+    keep_days = 3650
 
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -80,10 +83,19 @@ class ImportCase(unittest.IsolatedAsyncioTestCase):
         self.config = root / "smelite.ini"
         self.config.write_text(
             "[server]\ndata_dir = data\n\n[nodes]\nfile = nodes.ini\n\n[history]\ntimezone = America/Denver\n"
+            f"keep_days = {self.keep_days}\n"
             + self.extra,
             encoding="utf-8",
         )
         (root / "nodes.ini").write_text(self.nodes, encoding="utf-8")
+        # Today's allowlists come over AMI; here they are whatever a test puts in self.allowlist.
+        self.allowlist = set()
+        self.unread = []
+        patcher = mock.patch("smelite.archive.read_allowlists",
+                             side_effect=lambda settings, nodes: (set(self.allowlist), list(self.unread)))
+        self.allowlists_patch = patcher
+        self.read_allowlists = patcher.start()
+        self.addCleanup(patcher.stop)
 
     async def asyncTearDown(self):
         self.tmp.cleanup()
@@ -657,3 +669,440 @@ class RenamedColumnsTests(unittest.TestCase):
         self.assertLessEqual(dropped, found)
         self.assertEqual(found - dropped, {(spec.file, spec.table, spec.column) for spec in RENAMED})
 
+
+# Connection history and Last heard (arakasi1/sm-elite#80): outside nodes, a partner's hub, and when each line is.
+OUTSIDER, NET, MEMBER_NODE, APP = "1981", "1982", "1984", "N0APP"
+PARTNER_HUB = "1997"
+HISTORY_NODES = NETWORK_NODES + f"""
+[{PARTNER_HUB}]
+host = vra.demo.invalid
+user = demo
+pass =
+role = hub
+operator = VRA
+label = Valley Hub
+"""
+
+
+def at(stamp):
+    """The instant of a log stamp (YYYYMMDDHHMMSS) in the logs' zone."""
+    return datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=ZoneInfo("America/Denver")).timestamp()
+
+
+class HistoryImportCase(ImportCase):
+    """A site with connection history on; what an app built on the data folder serves after an import."""
+
+    nodes = HISTORY_NODES
+    @property
+    def extra(self):
+        return f"\n[sessions]\nenabled = yes\nkeep_days = {self.keep_days}\n"
+
+    async def served(self, day="2026-12-02"):
+        """Every session, Last heard and the day's totals, as an app built on the data folder serves them."""
+        settings = load_settings(self.config)
+        history = HistoryStore(settings.data_dir / "history.db", settings.history_days)
+        totals = TotalsStore(settings.data_dir / "totals.db")
+        sessions = SessionStore(settings.data_dir / "sessions.db", settings.sessions_days)
+
+        @web.middleware
+        async def visitor(request, handler):
+            request["user"] = None
+            return await handler(request)
+
+        try:
+            app = web.Application(middlewares=[visitor])
+            app["engine"] = Engine(settings, auth=None, directory=None, history=history, totals=totals, sessions=sessions)
+            app.router.add_get("/api/totals", totals_api)
+            app.router.add_get("/api/heard", heard_api)
+            app.router.add_get("/api/sessions", sessions_api)
+            async with TestClient(TestServer(app)) as client:
+                found = {}
+                for name, path in (("totals", f"/api/totals?from={day}&to={day}"), ("heard", "/api/heard?limit=500"),
+                                   ("sessions", "/api/sessions")):
+                    response = await client.get(path)
+                    found[name] = await response.json()
+                    self.assertEqual(response.status, 200, found[name])
+            return found
+        finally:
+            history.close()
+            totals.close()
+            sessions.close()
+
+    async def sessions(self):
+        """Each served session as (node, remote, class, direction, connected, disconnected), oldest first."""
+        items = (await self.served())["sessions"]["items"]
+        return sorted((item["node"], item["remote"], item["class"], item["direction"], item["connected"],
+                       item["disconnected"]) for item in items)
+
+
+class SessionImportTests(HistoryImportCase):
+    async def test_links_become_sessions_classed_by_direction_and_kept_once(self):
+        self.allowlist = {MEMBER_NODE}
+        self.log(HUB, "20261202",
+                 "20261202080000,LINK,1990",
+                 f"20261202090000,LINK,{OUTSIDER}",
+                 f"20261202091000,LINKDISC,{OUTSIDER}",
+                 f"20261202092000,LINKTRX,{NET}",
+                 f"20261202093000,LINKDISC,{NET}",
+                 f"20261202094000,LINK(P),{APP}",
+                 f"20261202094500,LINKDISC,{APP}",
+                 f"20261202095000,LINK,{MEMBER_NODE}",
+                 f"20261202095500,LINKDISC,{MEMBER_NODE}",
+                 f"20261202100000,LINKMONITOR,{MEMBER_NODE}",
+                 f"20261202100500,LINKDISC,{MEMBER_NODE}",
+                 f"20261202101000,LINK,{PARTNER_HUB}",
+                 f"20261202101500,LINKDISC,{PARTNER_HUB}",
+                 "20261202110000,LINKDISC,1990")
+        # Ridge Hill's side of its link to the hub is the same link; it's kept once, on the hub.
+        self.log(RIDGE, "20261202",
+                 f"20261202080000,LINKTRX,{HUB}",
+                 f"20261202120000,LINKTRX,{NET}",
+                 f"20261202123000,LINKDISC,{NET}",
+                 f"20261202110000,LINKDISC,{HUB}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.sessions(), sorted([
+            (RIDGE, NET, "linked", "OUT", at("20261202120000"), at("20261202123000")),
+            (HUB, RIDGE, "club", "IN", at("20261202080000"), at("20261202110000")),
+            (HUB, OUTSIDER, "visitor", "IN", at("20261202090000"), at("20261202091000")),
+            (HUB, NET, "linked", "OUT", at("20261202092000"), at("20261202093000")),
+            (HUB, MEMBER_NODE, "member", "IN", at("20261202095000"), at("20261202095500")),
+            (HUB, MEMBER_NODE, "linked", "OUT", at("20261202100000"), at("20261202100500")),
+            (HUB, PARTNER_HUB, "partner", "IN", at("20261202101000"), at("20261202101500")),
+            (HUB, APP, "visitor", "IN", at("20261202094000"), at("20261202094500")),
+        ]))
+
+    async def test_a_sessions_key_ups_and_talk_time_and_its_class_on_the_stats_page(self):
+        self.log(HUB, "20261202",
+                 f"20261202090000,LINK,{OUTSIDER}",
+                 f"20261202090100,RXKEY,{OUTSIDER}",
+                 f"20261202090112,RXUNKEY,{OUTSIDER}",
+                 f"20261202090200,RXKEY,{OUTSIDER}",
+                 f"20261202090205,RXUNKEY(T),{OUTSIDER}",
+                 f"20261202091000,LINKDISC,{OUTSIDER}",
+                 f"20261202092000,LINKTRX,{NET}",
+                 f"20261202093000,LINKDISC,{NET}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        served = await self.served()
+        talk = {item["remote"]: (item["keyups"], item["talk_seconds"]) for item in served["sessions"]["items"]}
+        self.assertEqual(talk, {OUTSIDER: (2, 17.0), NET: (0, 0)})
+        hub = served["totals"]["total"][HUB]
+        self.assertEqual((hub.get("sessions_visitor"), hub.get("sessions_linked"), hub.get("sessions_member")),
+                         (1, 1, None))
+        self.assertIn(f"{HUB}: 2026-12-02 to 2026-12-02 (1 day): 2 sessions (1 linked, 1 visitor)", output)
+
+    async def test_imported_sessions_and_last_heard_reach_each_client_as_limited_allows(self):
+        self.log(HUB, "20261202",
+                 f"20261202090000,LINK,{OUTSIDER}",
+                 f"20261202090100,RXKEY,{OUTSIDER}",
+                 f"20261202090112,RXUNKEY,{OUTSIDER}",
+                 f"20261202091000,LINKDISC,{OUTSIDER}")
+        self.assertEqual(self.run_import()[0], 0)
+        # Last heard, with the link's class, is open to someone not logged in with limited.
+        status, heard = await self.ask(f"/api/heard?nodes={HUB}")
+        self.assertEqual(status, 200, heard)
+        self.assertEqual([(item["source"], item.get("class")) for item in heard["items"]], [(OUTSIDER, "visitor")])
+        # Connection history needs a login.
+        self.assertEqual((await self.ask("/api/sessions"))[0], 401)
+        status, body = await self.ask("/api/sessions", role="viewer")
+        self.assertEqual(status, 200, body)
+        self.assertEqual([(item["node"], item["remote"], item["class"], item["keyups"]) for item in body["items"]],
+                         [(HUB, OUTSIDER, "visitor", 1)])
+
+    async def test_a_restart_ends_open_links_and_unpaired_links_are_counted_and_skipped(self):
+        self.log(HUB, "20261202",
+                 # Up since before the logs begin: its connect isn't logged.
+                 f"20261202070000,LINKDISC,{NET}",
+                 f"20261202080000,LINKFAIL,{OUTSIDER}",
+                 f"20261202081000,LINKFAIL,{OUTSIDER}/telem",
+                 f"20261202090000,LINK,{OUTSIDER}",
+                 f"20261202091500,RXKEY,{OUTSIDER}",
+                 # app_rpt logs no disconnect when Asterisk stops; the restart ends the link.
+                 "20261202093000,STARTUP",
+                 f"20261202100000,LINK,{MEMBER_NODE}",
+                 # A second connect while it's up is the same link.
+                 f"20261202100500,LINK,{MEMBER_NODE}",
+                 f"20261202101000,LINKDISC,{MEMBER_NODE}",
+                 f"20261202110000,LINKTRX,{NET}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.sessions(), [
+            (HUB, OUTSIDER, "visitor", "IN", at("20261202090000"), at("20261202093000")),
+            (HUB, MEMBER_NODE, "visitor", "IN", at("20261202100000"), at("20261202101000")),
+        ])
+        self.assertIn("Not imported: 2 links that never connected (LINKFAIL), 1 disconnect with no connect logged"
+                      " before it, 1 link still up where the logs end.", output)
+        self.assertIn("1 link still up at a restart (STARTUP): each ends at the restart.", output)
+
+    async def test_only_days_before_the_nodes_first_session_and_a_rerun_changes_nothing(self):
+        store = SessionStore(self.data / "sessions.db")
+        live = store.insert(HUB, OUTSIDER, "Visitor", "192.0.2.1", "visitor", "IN", at("20261203090000"),
+                            at("20261203090000"))
+        store.close_session(live, at("20261203091000"))
+        store.close()
+        for day in ("20261202", "20261203"):
+            self.log(HUB, day, f"{day}080000,LINK,{OUTSIDER}", f"{day}081000,LINKDISC,{OUTSIDER}")
+            self.log(MESA, day, f"{day}080000,LINK,{OUTSIDER}", f"{day}081000,LINKDISC,{OUTSIDER}")
+        self.log(HUB, "20261203", f"20261203082000,LINK,{NET}", f"20261203083000,LINKDISC,{NET}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{HUB}: 2 sessions left alone: on or after its first record (2026-12-03), or today.", output)
+        expected = [
+            (MESA, OUTSIDER, "visitor", "IN", at("20261202080000"), at("20261202081000")),
+            (MESA, OUTSIDER, "visitor", "IN", at("20261203080000"), at("20261203081000")),
+            (HUB, OUTSIDER, "visitor", "IN", at("20261202080000"), at("20261202081000")),
+            (HUB, OUTSIDER, "visitor", "IN", at("20261203090000"), at("20261203091000")),
+        ]
+        self.assertEqual(await self.sessions(), expected)
+        before = await self.served()
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.served(), before)
+        self.assertEqual(before["totals"]["total"][MESA]["sessions_visitor"], 1)
+
+    async def test_a_dry_run_reports_the_sessions_and_writes_nothing(self):
+        self.log(HUB, "20261202", f"20261202080000,LINK,{OUTSIDER}", f"20261202081000,LINKDISC,{OUTSIDER}")
+        code, output = self.run_import("--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{HUB}: 2026-12-02 to 2026-12-02 (1 day): 1 session (1 visitor)", output)
+        self.assertFalse(self.data.exists() and any(self.data.iterdir()))
+
+    async def test_the_map_renumbers_the_far_end_and_the_node(self):
+        # Until 2026-12-02 Ridge Hill was 1980, and the hub was 1985.
+        self.log("1985", "20261202", "20261202080000,LINK,1980", "20261202081000,LINKDISC,1980")
+        code, output = self.run_import("--map", f"1980={RIDGE},..2026-12-02", "--map", f"1985={HUB},..2026-12-02")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.sessions(),
+                         [(HUB, RIDGE, "club", "IN", at("20261202080000"), at("20261202081000"))])
+
+    async def test_a_link_between_our_nodes_is_left_to_the_hubs_logs(self):
+        # Only the repeater's logs were copied: the hub keeps this link, so it isn't imported.
+        self.log(RIDGE, "20261202", f"20261202080000,LINKTRX,{HUB}", f"20261202081000,LINKDISC,{HUB}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.sessions(), [])
+
+
+class SessionsOffTests(HistoryImportCase):
+    extra = ""
+
+    async def test_with_connection_history_off_no_sessions_and_no_allowlists_are_read(self):
+        self.log(HUB, "20261202", f"20261202080000,LINK,{OUTSIDER}", f"20261202081000,LINKDISC,{OUTSIDER}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertIn("Off ([sessions] enabled = no), so no sessions imported.", output)
+        self.read_allowlists.assert_not_called()
+        self.assertFalse((self.data / "sessions.db").exists())
+        self.assertNotIn("sessions_visitor", (await self.served())["totals"]["total"][HUB])
+
+
+def heard_rows(served):
+    """Each served Last heard transmission as (node, source, heard_on, seconds, class), newest first."""
+    return [(item["node"], item["source"], item["heard_on"], item["seconds"], item.get("class"))
+            for item in served["heard"]["items"]]
+
+
+class HeardImportTests(HistoryImportCase):
+    async def test_own_and_link_key_ups_become_last_heard_with_their_links_class(self):
+        self.allowlist = {MEMBER_NODE}
+        self.log(RIDGE, "20261202",
+                 f"20261202080000,LINKTRX,{HUB}",
+                 "20261202090000,RXKEY,MAIN",
+                 "20261202090010,RXUNKEY,MAIN",
+                 f"20261202120000,LINKDISC,{HUB}")
+        self.log(HUB, "20261202",
+                 # A link up since before the logs begin: whether the hub dialed it is unknown.
+                 f"20261202070000,RXKEY,{NET}",
+                 f"20261202070004,RXUNKEY,{NET}",
+                 # A partner's node is Partner whichever way it linked.
+                 f"20261202073000,RXKEY,{PARTNER_HUB}",
+                 f"20261202073002,RXUNKEY,{PARTNER_HUB}",
+                 "20261202080000,LINK,1990",
+                 "20261202090000,RXKEY,1990",
+                 "20261202090010,RXUNKEY,1990",
+                 f"20261202100000,LINKTRX,{NET}",
+                 f"20261202100100,RXKEY,{NET}",
+                 f"20261202100130,RXUNKEY,{NET}",
+                 f"20261202103000,LINKDISC,{NET}",
+                 f"20261202110000,LINK,{MEMBER_NODE}",
+                 f"20261202110100,RXKEY,{MEMBER_NODE}",
+                 f"20261202110105,RXUNKEY,{MEMBER_NODE}",
+                 f"20261202110200,LINKDISC,{MEMBER_NODE}",
+                 f"20261202111000,LINK(P),{APP}",
+                 f"20261202111100,RXKEY,{APP}",
+                 # Still keyed when the link ends: the key-up ends with it.
+                 f"20261202111120,LINKDISC,{APP}",
+                 "20261202120000,LINKDISC,1990")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(heard_rows(await self.served()), [
+            (HUB, APP, [HUB], 20.0, "visitor"),
+            (HUB, MEMBER_NODE, [HUB], 5.0, "member"),
+            (HUB, NET, [HUB], 30.0, "linked"),
+            (RIDGE, LOCAL, [RIDGE, HUB], 10.0, None),
+            (HUB, PARTNER_HUB, [HUB], 2.0, "partner"),
+            (HUB, NET, [HUB], 4.0, None),
+        ])
+        self.assertIn(f"{HUB}: 2026-12-02 to 2026-12-02 (1 day): 6 key-ups (6 from links)", output)
+        self.assertIn(f"{RIDGE}: 2026-12-02 to 2026-12-02 (1 day): 1 key-up (1 from its own receiver)", output)
+
+    async def test_only_days_before_the_nodes_first_last_heard_and_a_rerun_changes_nothing(self):
+        history = HistoryStore(self.data / "history.db")
+        history.add(Keyup(node=HUB, source=OUTSIDER, desc="", started=at("20261203120000"), ended=at("20261203120005")))
+        history.close()
+        for day in ("20261202", "20261203"):
+            for node in (HUB, MESA):
+                self.log(node, day, f"{day}090000,RXKEY,MAIN", f"{day}090003,RXUNKEY,MAIN")
+        self.log(HUB, "20261203", "20261203100000,RXKEY,MAIN", "20261203100003,RXUNKEY,MAIN")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{HUB}: 2 key-ups left alone: on or after its first record (2026-12-03), or today.", output)
+        served = await self.served()
+        self.assertEqual(sorted((item["node"], item["started"]) for item in served["heard"]["items"]), sorted([
+            (MESA, at("20261202090000")), (MESA, at("20261203090000")), (HUB, at("20261202090000")),
+            (HUB, at("20261203120000")),
+        ]))
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(await self.served(), served)
+
+    async def test_a_key_up_on_a_link_whose_connect_isnt_logged_ends_at_its_disconnect(self):
+        self.log(HUB, "20261202",
+                 f"20261202070000,RXKEY,{NET}",
+                 f"20261202070010,LINKDISC,{NET}",
+                 f"20261202080000,LINK,{NET}",
+                 f"20261202080100,RXKEY,{NET}",
+                 f"20261202080105,RXUNKEY,{NET}",
+                 f"20261202081000,LINKDISC,{NET}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("repeated", output)
+        self.assertEqual(heard_rows(await self.served()), [
+            (HUB, NET, [HUB], 5.0, "visitor"),
+            (HUB, NET, [HUB], 10.0, None),
+        ])
+
+    async def test_a_dry_run_reports_last_heard_and_writes_nothing(self):
+        self.log(RIDGE, "20261202", "20261202090000,RXKEY,MAIN", "20261202090003,RXUNKEY,MAIN")
+        code, output = self.run_import("--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{RIDGE}: 2026-12-02 to 2026-12-02 (1 day): 1 key-up (1 from its own receiver)", output)
+        self.assertFalse(self.data.exists() and any(self.data.iterdir()))
+
+
+class StockSiteHistoryTests(HistoryImportCase):
+    nodes = STOCK_NODES
+
+    async def test_without_roles_nothing_is_linked_and_last_heard_has_no_classes(self):
+        self.log("1998", "20261202",
+                 f"20261202090000,LINKTRX,{NET}",
+                 f"20261202090100,RXKEY,{NET}",
+                 f"20261202090105,RXUNKEY,{NET}",
+                 f"20261202091000,LINKDISC,{NET}",
+                 "20261202092000,LINK,1999",
+                 "20261202093000,LINKDISC,1999")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        served = await self.served()
+        self.assertEqual(await self.sessions(), [
+            ("1998", NET, "visitor", "OUT", at("20261202090000"), at("20261202091000")),
+            ("1998", "1999", "club", "IN", at("20261202092000"), at("20261202093000")),
+        ])
+        self.assertEqual(heard_rows(served), [("1998", NET, ["1998"], 5.0, None)])
+
+
+class KeepDaysTests(HistoryImportCase):
+    keep_days = 3
+
+    async def test_what_the_service_would_remove_at_once_is_left_out(self):
+        today = datetime.now(ZoneInfo("America/Denver"))
+        for back in (5, 1):
+            stamp = datetime.fromtimestamp(today.timestamp() - back * 86400, today.tzinfo).strftime("%Y%m%d")
+            self.log(HUB, stamp, f"{stamp}090000,LINK,{OUTSIDER}", f"{stamp}090100,RXKEY,{OUTSIDER}",
+                     f"{stamp}090105,RXUNKEY,{OUTSIDER}", f"{stamp}091000,LINKDISC,{OUTSIDER}")
+        code, output = self.run_import()
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 session older than [sessions] keep_days (3), which the service would remove at once,"
+                      " left out.", output)
+        self.assertIn("1 key-up older than [history] keep_days (3), which the service would remove at once,"
+                      " left out.", output)
+        served = await self.served()
+        self.assertEqual(len(served["sessions"]["items"]), 1)
+        self.assertEqual(len(served["heard"]["items"]), 1)
+
+
+class AllowlistAmi:
+    """A loopback Asterisk manager that answers ``database show allowlist/<node>`` from ``lists``, or refuses."""
+
+    def __init__(self, lists, refuse=False):
+        self.lists = lists
+        self.refuse = refuse
+        self.commands = []
+
+    async def start(self):
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def _serve(self, reader, writer):
+        writer.write(b"Asterisk Call Manager/7.0.3\r\n")
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"Response: Success\r\nMessage: Authentication accepted\r\n\r\n")
+            while raw := await reader.readuntil(b"\r\n\r\n"):
+                headers = dict(line.split(": ", 1) for line in raw.decode().split("\r\n") if ": " in line)
+                if headers.get("ACTION") != "Command":
+                    continue
+                self.commands.append(headers["Command"])
+                node = headers["Command"].rsplit("/", 1)[1]
+                if self.refuse:
+                    reply = "Response: Error\r\nMessage: Permission denied\r\n"
+                else:
+                    lines = [f"Output: /allowlist/{node}/{entry}    : added" for entry in self.lists.get(node, ())]
+                    reply = "Response: Success\r\nMessage: Command output follows\r\n" + "".join(
+                        f"{line}\r\n" for line in [*lines, f"Output: {len(lines)} results found."])
+                writer.write(f"{reply}ActionID: {headers['ActionID']}\r\n\r\n".encode())
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    async def close(self):
+        self.server.close()
+        await self.server.wait_closed()
+
+
+class AllowlistTests(HistoryImportCase):
+    """Today's allowlists, read over AMI from the hub (never the partner's), the way the live dashboard reads them."""
+
+    async def start_ami(self, **options):
+        ami = AllowlistAmi({HUB: (MEMBER_NODE, APP.lower())}, **options)
+        await ami.start()
+        self.addAsyncCleanup(ami.close)
+        (Path(self.tmp.name) / "nodes.ini").write_text(
+            HISTORY_NODES.replace("hub.demo.invalid", f"127.0.0.1\nport = {ami.port}"), encoding="utf-8")
+        self.allowlists_patch.stop()
+        self.log(HUB, "20261202",
+                 f"20261202090000,LINK,{MEMBER_NODE}", f"20261202091000,LINKDISC,{MEMBER_NODE}",
+                 f"20261202092000,LINK,{APP}", f"20261202093000,LINKDISC,{APP}",
+                 f"20261202094000,LINK,{OUTSIDER}", f"20261202095000,LINKDISC,{OUTSIDER}")
+        return ami
+
+    async def test_members_come_from_todays_allowlists(self):
+        ami = await self.start_ami()
+        # The import runs its own event loop, as it does from the command line.
+        code, output = await asyncio.to_thread(self.run_import)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(ami.commands, [f"database show allowlist/{HUB}"])
+        self.assertIn(f"Members: by today's allowlists of {HUB} (2 entries), not those of the days imported.", output)
+        classes = {remote: cls for _node, remote, cls, *_ in await self.sessions()}
+        self.assertEqual(classes, {MEMBER_NODE: "member", APP: "member", OUTSIDER: "visitor"})
+
+    async def test_an_allowlist_that_cant_be_read_makes_no_members(self):
+        await self.start_ami(refuse=True)
+        code, output = await asyncio.to_thread(self.run_import)
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"Could not read the allowlist of {HUB} (refused): nobody on it is a Member.", output)
+        classes = {remote: cls for _node, remote, cls, *_ in await self.sessions()}
+        self.assertEqual(classes, {MEMBER_NODE: "visitor", APP: "visitor", OUTSIDER: "visitor"})

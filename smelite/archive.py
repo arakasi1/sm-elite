@@ -15,9 +15,12 @@ The pieces, each meant to be reused by later payloads:
 - ``Cutoff``: only days before a store's first record for that node, never today
   (the service recounts today from Last heard at startup).
 - ``lock_stores``: the service holds the data folder shared; the import takes it alone.
+- ``read_links``: each node folder's links (LINK in, LINKTRX/LINKMONITOR out, to
+  LINKDISC or a STARTUP) and the key-ups heard from them.
 - Payloads (``PAYLOADS``): each makes a ``Plan`` from the events (what it would
   write, as report lines) whose ``apply`` writes it in one go. A dry run prints the
-  plans and applies none.
+  plans and applies none. The daily totals, connection history (with its counts by
+  class in the totals; only with ``[sessions] enabled = yes``) and Last heard.
 
 ``--rename OLD=NEW`` runs on its own, without logs: it moves a renumbered node's
 history in the stores (``plan_rename``) to its new number.
@@ -26,6 +29,7 @@ history in the stores (``plan_rename``) to its new number.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import fcntl
 import logging
 import os
@@ -42,10 +46,16 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
 
+from . import access, demo_network
+from .ami import AmiError, AmiPool
+from .astdb import NodeDirectory
 from .commands import NODE_RE
 from .config import Settings, load_settings
-from .history import LOCAL, LOCAL_DESC, Keyup
+from .history import LOCAL, LOCAL_DESC, HistoryStore, Keyup
+from .link_class import ClassRule
 from .network import NetworkTracker, is_kerchunk
+from .parser import describe_node
+from .sessions import CLASS_METRICS, CLASSES, SessionStore, kept_on, parse_allowlist
 from .totals import LONGEST, PEAKS, TotalsStore, day_of, zone
 
 log = logging.getLogger(__name__)
@@ -263,12 +273,19 @@ class Cutoff:
 
 @dataclass
 class Context:
-    """What every payload needs: the site, the zone days run in, the number map and today."""
+    """What every payload needs: the site, the zone days run in, the number map and today.
+
+    With connection history on, also today's allowlists (``read_allowlists``): ``members``, the
+    nodes they were read from, and a line for each that couldn't be read.
+    """
 
     settings: Settings
     tz: tzinfo | None
     numbers: NumberMap
     today: str
+    members: frozenset[str] = frozenset()
+    allowlists: Sequence[str] = ()
+    unread: Sequence[str] = ()
 
     def day(self, when: float) -> str:
         return day_of(when, self.tz)
@@ -432,8 +449,399 @@ def plan_totals(context: Context, events: Sequence[Event]) -> TotalsPlan:
     return TotalsPlan(path, dict(amounts), first, {node: len(days) for node, days in held.items()}, unwatched, counts)
 
 
-# Each payload: (context, events) -> Plan. Later payloads (connection history, Last heard) join here.
-PAYLOADS: tuple[Callable[[Context, Sequence[Event]], Plan], ...] = (plan_totals,)
+# Links and link key-ups: connection history and Last heard
+
+
+# app_rpt logs LINK when a call comes in to the node, and LINKTRX, LINKMONITOR or LINKLOCALMONITOR when a
+# call it placed is answered: the direction, as app_rpt reports it for a live link.
+OPENED = {"LINK": "IN", "LINKTRX": "OUT", "LINKMONITOR": "OUT", "LINKLOCALMONITOR": "OUT"}
+# LINKDISC ends a link that connected; LINKFAIL one that never did.
+ENDED = ("LINKDISC", "LINKFAIL")
+
+
+@dataclass
+class Span:
+    """One link on a node folder, from its logged connect to its end, with the far end as logged."""
+
+    folder: str
+    remote: str
+    direction: str
+    connected: float
+    ended: float = 0.0
+    keyups: list[Keyup] = field(default_factory=list)
+
+
+@dataclass
+class LinkCounts:
+    """Links that aren't sessions, and links ended by a restart."""
+
+    failed: int = 0
+    unopened: int = 0
+    unfinished: int = 0
+    restarted: int = 0
+
+    def lines(self) -> list[str]:
+        parts = [
+            (self.failed, "link", "that never connected (LINKFAIL)"),
+            (self.unopened, "disconnect", "with no connect logged before it"),
+            (self.unfinished, "link", "still up where the logs end"),
+        ]
+        found = ", ".join(f"{plural(count, word)} {what}" for count, word, what in parts if count)
+        lines = [f"  Not imported: {found}." if found else ""]
+        if self.restarted:
+            lines.append(f"  {plural(self.restarted, 'link')} still up at a restart (STARTUP): each ends at the"
+                         " restart.")
+        return [line for line in lines if line]
+
+
+def read_links(
+    events: Iterable[Event], links: LinkCounts, counts: KeyupCounts,
+) -> tuple[list[Span], list[tuple[Keyup, Span | None]]]:
+    """Each node folder's links, and its key-ups from links (RXKEY,<far end> to RXUNKEY), on the folder's number.
+
+    A link's key-ups are on its span too. A STARTUP ends the folder's open links at the
+    restart (app_rpt logs no disconnect when Asterisk stops) and drops its open key-ups, which
+    have no logged end. A key-up still open when its link ends ends with it. A second connect
+    while a link is up (app_rpt replacing an incoming link) keeps the first.
+    """
+    spans: list[Span] = []
+    heard: list[tuple[Keyup, Span | None]] = []
+    up: dict[tuple[str, str], Span] = {}
+    keyed: dict[tuple[str, str], tuple[Event, Span | None]] = {}
+
+    def unkey(began: tuple[Event, Span | None], when: float) -> None:
+        event, span = began
+        keyup = Keyup(node=event.folder, source=event.value, desc="", started=event.when, ended=max(event.when, when))
+        if span is not None:
+            span.keyups.append(keyup)
+        heard.append((keyup, span))
+
+    for event in events:
+        key = (event.folder, event.value)
+        if event.name == "STARTUP":
+            for open_key in [open_key for open_key in keyed if open_key[0] == event.folder]:
+                del keyed[open_key]
+                counts.restarted += 1
+            for open_key in [open_key for open_key in up if open_key[0] == event.folder]:
+                span = up.pop(open_key)
+                span.ended = max(span.connected, event.when)
+                spans.append(span)
+                links.restarted += 1
+        elif event.name in OPENED and event.value:
+            up.setdefault(key, Span(event.folder, event.value, OPENED[event.name], event.when))
+        elif event.name in ENDED:
+            began = keyed.pop(key, None)
+            if began is not None:
+                unkey(began, event.when)
+            span = up.pop(key, None)
+            if span is None:
+                if event.name == "LINKFAIL":
+                    links.failed += 1
+                else:
+                    links.unopened += 1
+                continue
+            span.ended = max(span.connected, event.when)
+            spans.append(span)
+        elif event.name == "RXKEY" and event.value and event.value != MAIN:
+            if key in keyed:
+                counts.rekeyed += 1
+            else:
+                keyed[key] = (event, up.get(key))
+        elif event.name == "RXUNKEY" and event.value and event.value != MAIN:
+            began = keyed.pop(key, None)
+            if began is None:
+                counts.unkeyed += 1
+            else:
+                unkey(began, event.when)
+    links.unfinished += len(up)
+    counts.unfinished += len(keyed)
+    return spans, heard
+
+
+def first_days(path: Path, table: str, column: str, tz: tzinfo | None) -> dict[str, str]:
+    """Each node's first record in a store: the day (in ``tz``) of its earliest ``column``. Never creates the file."""
+    if not path.is_file():
+        return {}
+    db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
+    try:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is None:
+            return {}
+        rows = db.execute(f"SELECT node, MIN({column}) FROM {table} GROUP BY node")
+        return {node: day_of(first, tz) for node, first in rows if first is not None}
+    finally:
+        db.close()
+
+
+def describer(settings: Settings) -> Callable[[str], str]:
+    """Names for node numbers from the node directory's saved files (never fetched), as the live page names links."""
+    directory = NodeDirectory(settings.astdb_file, settings.private_db, "", settings.db_refresh_minutes)
+    try:
+        directory.load_files()
+    except OSError as exc:
+        log.warning("could not read the node directory: %s", exc)
+    return lambda node: describe_node(node, directory.rows, settings.overrides)
+
+
+def member_nodes(settings: Settings) -> list[str]:
+    """Whose allowlists make a Member, as the live dashboard reads them: the hubs', or with no hubs every node's.
+
+    Never a partner's (a hub or repeater with an operator tag).
+    """
+    infos = {node: settings.node_info(node) for node in settings.monitored_ids()}
+    partners = {node for node, info in infos.items() if info.role in ("hub", "repeater") and info.operator}
+    hubs = [node for node, info in infos.items() if info.role == "hub"]
+    return [node for node in hubs or infos if node not in partners]
+
+
+def read_allowlists(settings: Settings, nodes: Sequence[str]) -> tuple[set[str], list[str]]:
+    """Today's allowlist entries (upper case) of ``nodes`` over AMI, and a line for each node that couldn't be read.
+
+    Asterisk keeps running while the service is stopped, so the lists are there to read.
+    """
+    if settings.demo:
+        return {entry.upper() for node in nodes for entry in demo_network.ALLOWLIST.get(node, ())}, []
+    return asyncio.run(_read_allowlists(settings, nodes))
+
+
+async def _read_allowlists(settings: Settings, nodes: Sequence[str]) -> tuple[set[str], list[str]]:
+    pool = AmiPool()
+    members: set[str] = set()
+    unread: list[str] = []
+    try:
+        for node in nodes:
+            command = access.show_command("allow", node)
+            try:
+                raw = await pool.call(settings.node_by_id(node).ami(), lambda client: client.command(command))
+            except AmiError as exc:
+                unread.append(f"{node} ({exc})")
+                continue
+            if "response: error" in raw.lower():
+                unread.append(f"{node} (refused)")
+                continue
+            members |= parse_allowlist(raw, node)
+    finally:
+        await pool.close()
+    return members, unread
+
+
+def _span_days(days: Iterable[str]) -> str:
+    days = sorted(set(days))
+    return f"{days[0]} to {days[-1]} ({plural(len(days), 'day')})"
+
+
+def _held_lines(held: Mapping[str, int], first: Mapping[str, str], what: str) -> list[str]:
+    found = []
+    for node, count in sorted(held.items()):
+        since = f" ({first[node]})" if node in first else ""
+        found.append(f"  {node}: {plural(count, what)} left alone: on or after its first record{since}, or today.")
+    return found
+
+
+def _unwatched_lines(unwatched: Counter, what: str) -> list[str]:
+    if not unwatched:
+        return []
+    names = ", ".join(f"{node} ({plural(count, what)})" for node, count in sorted(unwatched.items()))
+    return [f"  Not on this dashboard, so left out: {names}."]
+
+
+@dataclass
+class SessionsPlan:
+    """Connection-history sessions to add, and their counts by class in the daily totals."""
+
+    settings: Settings
+    tz: tzinfo | None
+    rows: list[dict] = field(default_factory=list)
+    amounts: dict[tuple[str, str, str], float] = field(default_factory=dict)
+    first: Mapping[str, str] = field(default_factory=dict)
+    held: Counter = field(default_factory=Counter)
+    unwatched: Counter = field(default_factory=Counter)
+    old: int = 0
+    links: LinkCounts = field(default_factory=LinkCounts)
+    allowlists: Sequence[str] = ()
+    members: int = 0
+    unread: Sequence[str] = ()
+
+    def lines(self) -> list[str]:
+        found = ["Connection history:"]
+        if not self.settings.sessions_enabled:
+            return found + ["  Off ([sessions] enabled = no), so no sessions imported."]
+        nodes = sorted({row["node"] for row in self.rows})
+        for node in nodes:
+            mine = [row for row in self.rows if row["node"] == node]
+            classes = Counter(row["class"] for row in mine)
+            by_class = ", ".join(f"{classes[name]} {name}" for name in CLASSES if classes[name])
+            days = (day_of(row["connected"], self.tz) for row in mine)
+            found.append(f"  {node}: {_span_days(days)}: {plural(len(mine), 'session')} ({by_class})")
+        found += _held_lines(self.held, self.first, "session")
+        if not nodes and not self.held:
+            found.append("  Nothing to add.")
+        found += _unwatched_lines(self.unwatched, "session")
+        if self.old:
+            found.append(f"  {plural(self.old, 'session')} older than [sessions] keep_days"
+                         f" ({self.settings.sessions_days}), which the service would remove at once, left out.")
+        if self.allowlists:
+            found.append(f"  Members: by today's allowlists of {', '.join(self.allowlists)}"
+                         f" ({self.members} {'entry' if self.members == 1 else 'entries'}), not those of the days"
+                         " imported.")
+        for line in self.unread:
+            found.append(f"  Could not read the allowlist of {line}: nobody on it is a Member.")
+        return found + self.links.lines()
+
+    def apply(self) -> None:
+        if not self.rows:
+            return
+        sessions = SessionStore(self.settings.data_dir / SESSIONS_DB, self.settings.sessions_days)
+        try:
+            sessions.add_ended(self.rows)
+        finally:
+            sessions.close()
+        totals = TotalsStore(self.settings.data_dir / TOTALS_DB)
+        try:
+            totals.add(self.amounts)
+        finally:
+            totals.close()
+
+
+def plan_sessions(context: Context, events: Sequence[Event]) -> SessionsPlan:
+    """Each link a session, kept once (on the hub end), classed by the live rule, and counted by class in the totals.
+
+    Only with connection history on, which stores who links in.
+    """
+    settings = context.settings
+    plan = SessionsPlan(settings, context.tz, allowlists=context.allowlists, members=len(context.members),
+                        unread=context.unread)
+    if not settings.sessions_enabled:
+        return plan
+    watched = settings.display_order()
+    monitored = set(settings.monitored_ids())
+    hubs = [node for node in watched if settings.node_info(node).role == "hub"]
+    rule = ClassRule.for_site(settings, context.members)
+    describe = describer(settings)
+    plan.first = first_days(settings.data_dir / SESSIONS_DB, "sessions", "connected", context.tz)
+    cutoff = Cutoff(plan.first, context.today)
+    oldest = time.time() - settings.sessions_days * 86400
+    spans, _heard = read_links(events, plan.links, KeyupCounts())
+    amounts: dict[tuple[str, str, str], float] = defaultdict(float)
+    for span in spans:
+        day = context.day(span.connected)
+        node = context.numbers.resolve(span.folder, day)
+        remote = context.numbers.resolve(span.remote, day)
+        if node not in monitored:
+            plan.unwatched[node] += 1
+            continue
+        if not kept_on(node, remote, watched, hubs):
+            continue
+        if not cutoff.allows(node, day):
+            plan.held[node] += 1
+            continue
+        if span.ended < oldest:
+            plan.old += 1
+            continue
+        cls = rule.classify(node, remote, span.direction)
+        plan.rows.append({
+            "node": node, "remote": remote, "desc": describe(remote), "class": cls, "direction": span.direction,
+            "connected": span.connected, "disconnected": span.ended, "keyups": len(span.keyups),
+            "talk_seconds": sum(keyup.as_dict()["seconds"] for keyup in span.keyups),
+        })
+        amounts[(day, node, CLASS_METRICS[cls])] += 1
+    plan.amounts = dict(amounts)
+    return plan
+
+
+@dataclass
+class HeardPlan:
+    """Last heard key-ups to add: each node's own receiver's, and those from its links."""
+
+    settings: Settings
+    tz: tzinfo | None
+    rows: list[Keyup] = field(default_factory=list)
+    first: Mapping[str, str] = field(default_factory=dict)
+    held: Counter = field(default_factory=Counter)
+    unwatched: Counter = field(default_factory=Counter)
+    old: int = 0
+    counts: KeyupCounts = field(default_factory=KeyupCounts)
+
+    def lines(self) -> list[str]:
+        found = ["Last heard:"]
+        if not self.settings.history_enabled:
+            return found + ["  Off ([history] enabled = no), so no key-ups imported."]
+        nodes = sorted({keyup.node for keyup in self.rows})
+        for node in nodes:
+            mine = [keyup for keyup in self.rows if keyup.node == node]
+            local = sum(1 for keyup in mine if keyup.source == LOCAL)
+            parts = [f"{local} from its own receiver" if local else "",
+                     f"{len(mine) - local} from links" if len(mine) > local else ""]
+            days = (day_of(keyup.started, self.tz) for keyup in mine)
+            found.append(f"  {node}: {_span_days(days)}: {plural(len(mine), 'key-up')}"
+                         f" ({', '.join(part for part in parts if part)})")
+        found += _held_lines(self.held, self.first, "key-up")
+        if not nodes and not self.held:
+            found.append("  Nothing to add.")
+        found += _unwatched_lines(self.unwatched, "key-up")
+        if self.old:
+            found.append(f"  {plural(self.old, 'key-up')} older than [history] keep_days"
+                         f" ({self.settings.history_days}), which the service would remove at once, left out.")
+        return found + self.counts.lines()
+
+    def apply(self) -> None:
+        if not self.rows:
+            return
+        history = HistoryStore(self.settings.data_dir / HISTORY_DB, self.settings.history_days)
+        try:
+            history.add_many(self.rows)
+        finally:
+            history.close()
+
+
+def plan_heard(context: Context, events: Sequence[Event]) -> HeardPlan:
+    """Last heard as the live dashboard records it: every node's own key-ups and its links' key-ups.
+
+    With roles, a link's key-up carries the link's class, as live ones do. A key-up on a link
+    whose connect isn't in the logs gets one only when the class doesn't depend on who dialed.
+    """
+    settings = context.settings
+    plan = HeardPlan(settings, context.tz)
+    if not settings.history_enabled:
+        return plan
+    watched = set(settings.monitored_ids())
+    roles = NetworkTracker({node: settings.node_info(node) for node in settings.monitored_ids()}).active
+    rule = ClassRule.for_site(settings, context.members)
+    describe = describer(settings)
+    plan.first = first_days(settings.data_dir / HISTORY_DB, "heard", "started", context.tz)
+    cutoff = Cutoff(plan.first, context.today)
+    oldest = time.time() - settings.history_days * 86400
+    _spans, links = read_links(events, LinkCounts(), plan.counts)
+    found = [(keyup, None) for keyup in local_keyups(events, plan.counts)] + links
+    for keyup, span in sorted(found, key=lambda pair: pair[0].started):
+        day = context.day(keyup.started)
+        node = context.numbers.resolve(keyup.node, day)
+        if node not in watched:
+            plan.unwatched[node] += 1
+            continue
+        if not cutoff.allows(node, day):
+            plan.held[node] += 1
+            continue
+        if keyup.started < oldest:
+            plan.old += 1
+            continue
+        if keyup.source == LOCAL:
+            plan.rows.append(Keyup(node=node, source=LOCAL, desc=LOCAL_DESC, started=keyup.started, ended=keyup.ended))
+            continue
+        remote = context.numbers.resolve(keyup.source, day)
+        cls = ""
+        if roles:
+            if span is not None:
+                cls = rule.classify(node, remote, span.direction)
+            else:
+                incoming, outgoing = (rule.classify(node, remote, direction) for direction in ("IN", "OUT"))
+                cls = incoming if incoming == outgoing else ""
+        plan.rows.append(Keyup(node=node, source=remote, desc=describe(remote), started=keyup.started,
+                               ended=keyup.ended, link_class=cls))
+    return plan
+
+
+# Each payload: (context, events) -> Plan.
+PAYLOADS: tuple[Callable[[Context, Sequence[Event]], Plan], ...] = (plan_totals, plan_sessions, plan_heard)
 
 
 # The command
@@ -521,6 +929,11 @@ def main(argv: Sequence[str], find_config: Callable[[str | None], Path]) -> int:
                 print(f"could not rename in the stores: {exc}", file=sys.stderr)
                 return 1
         context = Context(settings, days_zone, numbers, day_of(time.time(), days_zone))
+        if settings.sessions_enabled:
+            # The live dashboard reads them only with connection history on, and so does the import.
+            nodes = member_nodes(settings)
+            members, unread = read_allowlists(settings, nodes) if nodes else (set(), [])
+            context.members, context.allowlists, context.unread = frozenset(members), nodes, unread
         try:
             events, report = read_archive(args.archive, log_zone)
         except OSError as exc:
